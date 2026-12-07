@@ -21,3 +21,6 @@ link_flags = [
 os = "linux"
 c_sources = ["native/metal_stubs_linux.c"]
 link_flags = ["-ldl", "-lm"]
+
+[target.wasm-gc]
+web_assets = ["host/web/kernel_webgpu.js"]

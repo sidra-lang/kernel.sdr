@@ -9,20 +9,21 @@
 // - `Morton` : 2D Z-order space-filling curve (cache-friendly 2D stencil locality)
 
 use std.generic.{Unit, Prod, Field as GenField, Ctor as GenCtor}
-use std.option.Option
+use std.option.{Option, Some, None}
+use std.vec.{Vec, vecPush}
 use kernel.device.{
     Device, RawBuf, rawBufNew, rawBufNew16, rawBufFromExternal, rawBufFromExternalCuda, rawBufZero,
     rawBufGetF32, rawBufSetF32, rawBufGetI32, rawBufSetI32, rawBufGetU16, rawBufSetU16,
     floatToF16Bits, f16BitsToFloat, floatToBf16Bits, bf16BitsToFloat
 }
-use kernel.ir.{TyF32, TyI32, TyF16, TyBF16, activeBuilder, captureBufSlot}
+use kernel.ir.{KBuilder, ScalarTy, TyF32, TyI32, TyF16, TyBF16, activeBuilder, allocBufSlot}
 use kernel.edsl.{
     ExprF, ExprI, i32, bitAnd, bitOr, shlI,
     KRead, KWrite,
     bufReadF, bufWriteF, bufAtomicAddF, bufReadI, bufWriteI, bufAtomicAddI, bufAtomicOrI,
     bufReadF16, bufWriteF16, bufReadBF16, bufWriteBF16
 }
-use kernel.linalg.{Vec2, Mat2, vec2, mat2}
+use kernel.linalg.{Vec2, Vec3, Vec4, Mat2, Mat3, vec2, vec3, vec4, mat2, mat3}
 
 pub data LayoutKind : Eq {
     SoA,    // Structure of Arrays: channel `ch` is contiguous [ch * count + elemIdx]
@@ -105,6 +106,50 @@ pub instance FieldElem Mat2 {
         elemWrite(storeCh, ch, val.m01);
         elemWrite(storeCh, ch, val.m10);
         elemWrite(storeCh, ch, val.m11)
+    }
+}
+
+instance FieldElem Vec3 {
+    def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): Vec3 = {
+        let x = elemRead(loadCh, ch);
+        let y = elemRead(loadCh, ch);
+        let z = elemRead(loadCh, ch);
+        vec3(x, y, z)
+    }
+    def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, val: Vec3): Void = {
+        elemWrite(storeCh, ch, val.x);
+        elemWrite(storeCh, ch, val.y);
+        elemWrite(storeCh, ch, val.z)
+    }
+}
+
+instance FieldElem Vec4 {
+    def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): Vec4 = {
+        let x = elemRead(loadCh, ch);
+        let y = elemRead(loadCh, ch);
+        let z = elemRead(loadCh, ch);
+        let w = elemRead(loadCh, ch);
+        vec4(x, y, z, w)
+    }
+    def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, val: Vec4): Void = {
+        elemWrite(storeCh, ch, val.x);
+        elemWrite(storeCh, ch, val.y);
+        elemWrite(storeCh, ch, val.z);
+        elemWrite(storeCh, ch, val.w)
+    }
+}
+
+instance FieldElem Mat3 {
+    def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): Mat3 = {
+        let m00 = elemRead(loadCh, ch); let m01 = elemRead(loadCh, ch); let m02 = elemRead(loadCh, ch);
+        let m10 = elemRead(loadCh, ch); let m11 = elemRead(loadCh, ch); let m12 = elemRead(loadCh, ch);
+        let m20 = elemRead(loadCh, ch); let m21 = elemRead(loadCh, ch); let m22 = elemRead(loadCh, ch);
+        mat3(m00, m01, m02, m10, m11, m12, m20, m21, m22)
+    }
+    def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, val: Mat3): Void = {
+        elemWrite(storeCh, ch, val.m00); elemWrite(storeCh, ch, val.m01); elemWrite(storeCh, ch, val.m02);
+        elemWrite(storeCh, ch, val.m10); elemWrite(storeCh, ch, val.m11); elemWrite(storeCh, ch, val.m12);
+        elemWrite(storeCh, ch, val.m20); elemWrite(storeCh, ch, val.m21); elemWrite(storeCh, ch, val.m22)
     }
 }
 
@@ -191,6 +236,27 @@ pub def fieldGet1I(f: FieldI, i: Int): Int = rawBufGetI32(f.buf, i)
 pub def fieldSet1I(f: FieldI, i: Int, v: Int): Void = rawBufSetI32(f.buf, i, v)
 
 // Half-precision FP16 & BF16 storage fields (half memory bandwidth, FP32 register compute!)
+def gActiveRawBufs: Cell (Option (Vec RawBuf)) = cell None
+
+/// Bind an active native `RawBuf` capture list for the duration of kernel tracing.
+pub def withRawBufCapture(bufs: Vec RawBuf, f: () -> a): a = {
+    let prev = @gActiveRawBufs;
+    gActiveRawBufs <- Some(bufs);
+    let res = f();
+    gActiveRawBufs <- prev;
+    res
+}
+
+/// Capture a native `RawBuf` into both the active `KBuilder` slot table and the active `RawBuf` list.
+pub def captureBufSlot(b: KBuilder, rb: RawBuf, ty: ScalarTy): Int = {
+    let slot = allocBufSlot(b, ty);
+    match @gActiveRawBufs {
+        Some(bufs) -> vecPush(bufs, rb),
+        None -> (),
+    };
+    slot
+}
+
 pub data FieldF16  { buf: RawBuf, dim0: Int, dim1: Int }
 pub data FieldBF16 { buf: RawBuf, dim0: Int, dim1: Int }
 

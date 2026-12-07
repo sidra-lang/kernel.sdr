@@ -3,9 +3,11 @@
 
 use kernel.device.{Device, Cpu, Metal, Cuda, autoDevice, syncDevice}
 use kernel.edsl.{ExprF, ExprI, ExprB, f32, i32, threadId, blockId, blockIdY, localId, warpReduceSum, warpReduceMax}
-use kernel.linalg.{Vec2, Mat2, Svd2, vec2, mat2, mat2Svd}
+use kernel.linalg.{Vec2, Vec3, Vec4, Mat2, Mat3, Mat4, Svd2, vec2, vec3, vec4, mat2, mat3, mat4Identity, dot3, cross3, norm3, normalize3, mat2Svd}
 use kernel.field.{LayoutKind, SoA, AoS, Morton, FieldElem, FieldF, FieldI, FieldF16, FieldBF16, StructField}
 use kernel.sparse.{SparseField2D, sparseField2D}
 use kernel.tile.{T1, T2, T4, T8, T16, T24, T32, T48, T64, T96, T128, T256, TF32, TF16, TBF16, Tile, tileZero, tileFill, tileSet, loadTile, loadTileMasked, storeTile, storeTileMasked, mma, tileCast, tileExp, tileMax, tileMin, rowMax, rowSum, addRow, subRow, mulRow, divRow}
 use kernel.gui.{Canvas, canvasNew, canvasSavePpm}
+use kernel.codegen_wgsl.{emitWgslKernel, emitWgslKernelNamed}
+use kernel.webgpu.{WgBuf, WgHandleF, WgHandleI, WgCompiledKernel, WgComputeHost, wgBufFromExternal, useWgBufF, useWgBuf2DF, useWgBufI, compileWgslElements, compileWgslTiled, compileWgslTiled2D, tryCompileWgslWithGrad, wgDispatch}
 use kernel.run.{CompiledKernel, compileElements, compileTiled, compileTiled2D, compileWithGrad, dispatch, launchElements, launchTiled, launchTiled2D, sync}

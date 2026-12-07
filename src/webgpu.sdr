@@ -1,0 +1,283 @@
+// Portable WebGPU Compute Backend & External Buffer Bridge (`kernel.webgpu`).
+//
+// 100% pure Sidra (zero native FFI, compiles on `wasm-gc`, `js`, and `native`).
+// - Wraps opaque WebGPU `GPUBuffer` handles (`WgBuf`) so `three.sdr` or any WebGPU host
+//   shares GPU storage/vertex buffers zero-copy with `kernel.edsl` / `kernel.linalg` kernels.
+// - Traces the exact same `KernelIR` + `kernel.ad` reverse-mode AD and lowers via `kernel.codegen_wgsl`.
+// - Pluggable `WgComputeHost` bridge keeps this module pure and headlessly testable.
+
+use std.option.{Option, Some, None}
+use std.result.{Result, Ok, Err}
+use std.vec.{Vec, vecNew, vecPush, vecLen, vecGet, vecSet}
+use std.str.intToStr
+use kernel.ir.{
+    KernelIR, KBuilder, LaunchElements, LaunchBlocks, ScalarTy, TyF32, TyI32,
+    builderNew, builderFinish, withActiveBuilder, activeBuilder, captureHandleSlot,
+    irWrittenBufSlots, f32ToBits
+}
+use kernel.edsl.{
+    ExprF, ExprI, KRead, KWrite,
+    bufReadF, bufWriteF, bufAtomicAddF,
+    bufReadI, bufWriteI, bufAtomicAddI, bufAtomicOrI
+}
+use kernel.ad.{buildBackwardIR, checkDifferentiable}
+use kernel.codegen_wgsl.{emitWgslKernel, emitWgslKernelNamed}
+
+// ============================================================================
+// Opaque WebGPU Storage Buffer & Auto-Capturing eDSL Handles
+// ============================================================================
+
+/// Opaque handle to a WebGPU `GPUBuffer` (either allocated via a compute host or
+/// borrowed zero-copy from a 3D renderer such as `three.sdr`).
+pub data WgBuf {
+    id: Int32,
+    len: Int,
+}
+
+/// Wrap an external WebGPU `GPUBuffer` handle ID (zero copies, shared GPU memory).
+pub def wgBufFromExternal(id: Int32, len: Int): WgBuf =
+    WgBuf { id: id, len: len }
+
+pub data WgHandleF {
+    slot: Int,
+    stride: Int,
+}
+
+pub data WgHandleI {
+    slot: Int,
+    stride: Int,
+}
+
+/// Capture a float32 `WgBuf` into the active kernel builder.
+pub def useWgBufF(buf: WgBuf): WgHandleF =
+    WgHandleF {
+        slot: captureHandleSlot(activeBuilder(), i32ToInt(buf.id), TyF32),
+        stride: 1,
+    }
+
+/// Capture a 2D row-major float32 `WgBuf` with row width `cols`.
+pub def useWgBuf2DF(buf: WgBuf, cols: Int): WgHandleF =
+    WgHandleF {
+        slot: captureHandleSlot(activeBuilder(), i32ToInt(buf.id), TyF32),
+        stride: cols,
+    }
+
+/// Capture an int32 `WgBuf` into the active kernel builder.
+pub def useWgBufI(buf: WgBuf): WgHandleI =
+    WgHandleI {
+        slot: captureHandleSlot(activeBuilder(), i32ToInt(buf.id), TyI32),
+        stride: 1,
+    }
+
+pub def wgReadF(h: WgHandleF, i: ExprI): ExprF = bufReadF(h.slot, i)
+pub def wgWriteF(h: WgHandleF, i: ExprI, v: ExprF): Void = bufWriteF(h.slot, i, v)
+pub def wgAtomicAddF(h: WgHandleF, i: ExprI, v: ExprF): Void = bufAtomicAddF(h.slot, i, v)
+
+pub def wgRead2F(h: WgHandleF, row: ExprI, col: ExprI): ExprF = bufReadF(h.slot, row * h.stride + col)
+pub def wgWrite2F(h: WgHandleF, row: ExprI, col: ExprI, v: ExprF): Void = bufWriteF(h.slot, row * h.stride + col, v)
+pub def wgAtomicAdd2F(h: WgHandleF, row: ExprI, col: ExprI, v: ExprF): Void = bufAtomicAddF(h.slot, row * h.stride + col, v)
+
+pub def wgReadI(h: WgHandleI, i: ExprI): ExprI = bufReadI(h.slot, i)
+pub def wgWriteI(h: WgHandleI, i: ExprI, v: ExprI): Void = bufWriteI(h.slot, i, v)
+pub def wgAtomicAddI(h: WgHandleI, i: ExprI, v: ExprI): Void = bufAtomicAddI(h.slot, i, v)
+pub def wgAtomicOrI(h: WgHandleI, i: ExprI, v: ExprI): Void = bufAtomicOrI(h.slot, i, v)
+
+instance KRead WgHandleF ExprF { def (@)(h: WgHandleF, i: ExprI): ExprF = wgReadF(h, i) }
+instance KWrite WgHandleF ExprF { def kWrite(h: WgHandleF, i: ExprI, v: ExprF): Void = wgWriteF(h, i, v) }
+instance KRead WgHandleI ExprI { def (@)(h: WgHandleI, i: ExprI): ExprI = wgReadI(h, i) }
+instance KWrite WgHandleI ExprI { def kWrite(h: WgHandleI, i: ExprI, v: ExprI): Void = wgWriteI(h, i, v) }
+
+// ============================================================================
+// Compiled WGSL Compute Kernel & Pluggable Host Bridge
+// ============================================================================
+
+/// Compiled WGSL compute kernel ready for WebGPU pipeline caching & dispatch.
+pub data WgCompiledKernel {
+    name: String,
+    entry: String,
+    signature: String,
+    wgsl: String,
+    bufIds: Vec Int32,
+    writtenBufs: Vec Bool,
+    scalarBits: Vec Int,
+    gridX: Int,
+    gridY: Int,
+    blockSize: Int,
+    byGroups: Bool,
+    pipelineId: Cell Int32,
+}
+
+/// Pluggable WebGPU Compute host interface (implemented by `three.sdr` or standalone JS host).
+pub data WgComputeHost {
+    compilePipeline: (String, String, String) -> Int32,
+    dispatchKernel: (Int32, MutArray Int32, MutArray Int32, Int32, Int32, Int32, Int32) -> Void,
+}
+
+def packWgCompiled(
+    name: String,
+    entry: String,
+    ir: KernelIR,
+    handles: Vec Int,
+    scalarBits: Vec Int,
+    gridX: Int,
+    gridY: Int,
+    blockSize: Int,
+    byGroups: Bool
+): WgCompiledKernel = {
+    let ids: Vec Int32 = vecNew();
+    let i = cell 0;
+    while (@i < vecLen(handles)) {
+        match vecGet(handles, @i) {
+            Some(hid) -> vecPush(ids, intToI32(hid)),
+            None -> (),
+        };
+        i <- @i + 1
+    };
+    WgCompiledKernel {
+        name: name,
+        entry: entry,
+        signature: ir.signature,
+        wgsl: emitWgslKernelNamed(ir, entry),
+        bufIds: ids,
+        writtenBufs: irWrittenBufSlots(ir),
+        scalarBits: scalarBits,
+        gridX: gridX,
+        gridY: gridY,
+        blockSize: blockSize,
+        byGroups: byGroups,
+        pipelineId: cell (-1i32),
+    }
+}
+
+/// Trace an element-wise `kernel.edsl` closure into a WGSL WebGPU compute kernel (workgroup_size = 64).
+pub def compileWgslElements(name: String, count: Int, buildFn: () -> Void): WgCompiledKernel = {
+    let b = builderNew(name, LaunchElements);
+    withActiveBuilder(b, buildFn);
+    let ir = builderFinish(b);
+    packWgCompiled(name, "k_main", ir, b.capturedHandles, b.scalarBits, count, 1, 64, false)
+}
+
+/// Trace a 1D tiled/workgroup `kernel.edsl` closure into a WGSL WebGPU compute kernel.
+pub def compileWgslTiled(name: String, nBlocks: Int, blockSize: Int, buildFn: () -> Void): WgCompiledKernel = {
+    let b = builderNew(name, LaunchBlocks(blockSize));
+    withActiveBuilder(b, buildFn);
+    let ir = builderFinish(b);
+    packWgCompiled(name, "k_main", ir, b.capturedHandles, b.scalarBits, nBlocks, 1, blockSize, true)
+}
+
+/// Trace a 2D tiled/workgroup `kernel.edsl` closure into a WGSL WebGPU compute kernel.
+pub def compileWgslTiled2D(name: String, nBlocksX: Int, nBlocksY: Int, blockSize: Int, buildFn: () -> Void): WgCompiledKernel = {
+    let b = builderNew(name, LaunchBlocks(blockSize));
+    withActiveBuilder(b, buildFn);
+    let ir = builderFinish(b);
+    packWgCompiled(name, "k_main", ir, b.capturedHandles, b.scalarBits, nBlocksX, nBlocksY, blockSize, true)
+}
+
+/// Compile both forward and reverse-mode AD backward kernels to WebGPU WGSL.
+pub def tryCompileWgslWithGrad(
+    name: String,
+    count: Int,
+    gradBufs: Vec WgBuf,
+    buildFn: () -> Void
+): Result (WgCompiledKernel, WgCompiledKernel) String = {
+    let b = builderNew(name, LaunchElements);
+    withActiveBuilder(b, buildFn);
+    let fwdIr = builderFinish(b);
+    match checkDifferentiable(fwdIr) {
+        Some(reason) -> Err(reason),
+        None -> if (vecLen(gradBufs) != vecLen(b.capturedHandles)) {
+            Err("gradBufs length (" + intToStr(vecLen(gradBufs)) + ") does not match captured buffer count (" + intToStr(vecLen(b.capturedHandles)) + ")")
+        } else {
+            let fwdK = packWgCompiled(name, "k_main", fwdIr, b.capturedHandles, b.scalarBits, count, 1, 64, false);
+            let (bwdIr, bwdSc) = buildBackwardIR(b, fwdIr);
+            let allHandles: Vec Int = vecNew();
+            let i = cell 0;
+            while (@i < vecLen(b.capturedHandles)) {
+                match vecGet(b.capturedHandles, @i) {
+                    Some(hid) -> vecPush(allHandles, hid),
+                    None -> (),
+                };
+                i <- @i + 1
+            };
+            let j = cell 0;
+            while (@j < vecLen(gradBufs)) {
+                match vecGet(gradBufs, @j) {
+                    Some(gb) -> vecPush(allHandles, i32ToInt(gb.id)),
+                    None -> (),
+                };
+                j <- @j + 1
+            };
+            let bwdK = packWgCompiled(name + "_bwd", "k_main", bwdIr, allHandles, bwdSc, count, 1, 64, false);
+            Ok((fwdK, bwdK))
+        },
+    }
+}
+
+/// Pack captured buffer handles into a flat `MutArray Int32` for WasmGC -> JS WebGPU host dispatch.
+pub def wgBoundBufIds(k: WgCompiledKernel): MutArray Int32 = {
+    let n = vecLen(k.bufIds);
+    let arr: MutArray Int32 = arrayNewZeroed(if (n > 0) n else 1);
+    let i = cell 0;
+    while (@i < n) {
+        match vecGet(k.bufIds, @i) {
+            Some(id) -> arraySet(arr, @i, id),
+            None -> (),
+        };
+        i <- @i + 1
+    };
+    arr
+}
+
+/// Pack lossless 32-bit uniform scalar bits into a flat `MutArray Int32` for WebGPU upload.
+pub def wgUniformBits(k: WgCompiledKernel): MutArray Int32 = {
+    let n = vecLen(k.scalarBits);
+    let arr: MutArray Int32 = arrayNewZeroed(if (n > 0) n else 1);
+    let i = cell 0;
+    while (@i < n) {
+        match vecGet(k.scalarBits, @i) {
+            Some(bits) -> arraySet(arr, @i, intToI32(bits)),
+            None -> (),
+        };
+        i <- @i + 1
+    };
+    arr
+}
+
+/// Update a uniform float scalar slot in place (zero WGSL recompilation!).
+pub def wgSetScalarF32(k: WgCompiledKernel, slot: Int, val: Float): Void = {
+    if (slot >= 0 && slot < vecLen(k.scalarBits)) {
+        vecSet(k.scalarBits, slot, f32ToBits(val))
+    } else ()
+}
+
+/// Update a uniform int32 scalar slot in place (zero WGSL recompilation!).
+pub def wgSetScalarI32(k: WgCompiledKernel, slot: Int, val: Int): Void = {
+    if (slot >= 0 && slot < vecLen(k.scalarBits)) {
+        vecSet(k.scalarBits, slot, val)
+    } else ()
+}
+
+/// Dispatch a compiled WGSL kernel on the provided `WgComputeHost` (caching its pipeline handle on first run).
+pub def wgDispatch(host: WgComputeHost, k: WgCompiledKernel): Void = {
+    let pid = if (@(k.pipelineId) < 0i32) {
+        let compiled = host.compilePipeline(k.signature, k.entry, k.wgsl);
+        k.pipelineId <- compiled;
+        compiled
+    } else @(k.pipelineId);
+    let bufs = wgBoundBufIds(k);
+    let sc = wgUniformBits(k);
+    let wgX = if (k.byGroups) k.gridX else {
+        if (k.gridX <= 0) 0 else ((k.gridX - 1) / k.blockSize) + 1
+    };
+    if (wgX > 0) {
+        host.dispatchKernel(
+            pid,
+            bufs,
+            sc,
+            intToI32(k.gridX),
+            intToI32(k.gridY),
+            intToI32(k.blockSize),
+            intToI32(wgX)
+        )
+    } else ()
+}

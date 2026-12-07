@@ -34,7 +34,14 @@ use kernel.tile.{
     T16, TF32, TF16, Tile, tileZero, tileSet, loadTile, loadTileMasked, storeTile, storeTileMasked,
     mma, tileExp, rowMax, rowSum, subRow, divRow
 }
-use kernel.linalg.{Vec2, Mat2, vec2, vec2Zero, mat2, mat2Identity, mat2Det, mat2InvT, mat2Transpose, outer2}
+use kernel.linalg.{Vec2, Vec3, Vec4, Mat2, Mat3, vec2, vec2Zero, vec3, vec4, mat2, mat3, mat2Identity, mat2Det, mat2InvT, mat2Transpose, outer2, dot3, cross3, norm3, normalize3, mat3Det}
+use kernel.codegen_wgsl.{emitWgslKernel}
+use kernel.webgpu.{
+    WgBuf, WgComputeHost, wgBufFromExternal, useWgBufF, useWgBufI,
+    wgReadF, wgWriteF, wgAtomicAddF, wgAtomicAddI,
+    compileWgslElements, compileWgslTiled, tryCompileWgslWithGrad,
+    wgSetScalarF32, wgDispatch
+}
 use kernel.field.{
     LayoutKind, SoA, AoS, Morton, FieldElem, morton2DHost,
     FieldF, field1DF, field1DFFromExternal, field1DFFromExternalCuda, fieldZeroF, fieldGet1F, fieldSet1F, useFieldF, read1F, write1F, atomicAdd1F,
@@ -1339,6 +1346,133 @@ def testTileMmaAndSoftmax(dev: Device, tag: String): Void = {
           strContains(cuWmmaSrc, "#include <mma.h>") && strContains(cuWmmaSrc, "nvcuda::wmma::mma_sync"))
 }
 
+data ClothVert : FieldElem {
+    pos: Vec3,
+    vel: Vec3,
+}
+
+def testLinalg3D(dev: Device, tag: String): Void = {
+    let n = 8;
+    let verts: StructField ClothVert = structField1D(dev, SoA, n, 6);
+    let outDot = field1DF(dev, n);
+    let i = cell 0;
+    while (@i < n) {
+        let k = @i;
+        sfSet1(verts, k, 0, 1.0);
+        sfSet1(verts, k, 1, 0.0);
+        sfSet1(verts, k, 2, 0.0);
+        sfSet1(verts, k, 3, 0.0);
+        sfSet1(verts, k, 4, 2.0);
+        sfSet1(verts, k, 5, 0.0);
+        i <- k + 1
+    };
+    launchElements(dev, "linalg3d_cloth", n, () -> {
+        let hv = useStruct(verts);
+        let ho = useFieldF(outDot);
+        let tid = threadId();
+        let v = read1(hv, tid);
+        let c = cross3(v.pos, v.vel); // (0, 0, 2)
+        let nrm = normalize3(c);      // (0, 0, 1)
+        let d = dot3(nrm, vec3(f32(0.0), f32(0.0), f32(3.0))); // 3.0
+        let m = mat3(
+            f32(2.0), f32(0.0), f32(0.0),
+            f32(0.0), f32(3.0), f32(0.0),
+            f32(0.0), f32(0.0), f32(4.0)
+        );
+        write1(hv, tid, ClothVert { pos: v.pos + c, vel: nrm });
+        write1F(ho, tid, d + mat3Det(m)) // 3.0 + 24.0 = 27.0
+    });
+    sync(dev);
+    let ok = approxEq(sfGet1(verts, 0, 2), 2.0, 1.0e-4)
+        && approxEq(sfGet1(verts, 0, 5), 1.0, 1.0e-4)
+        && approxEq(fieldGet1F(outDot, 0), 27.0, 1.0e-4);
+    check(tag + " 3D Linalg (Vec3/cross3/normalize3/Mat3/FieldElem)", ok)
+}
+
+def testWgslAndWebGpu(): Void = {
+    let bPos = wgBufFromExternal(10i32, 64);
+    let bOut = wgBufFromExternal(11i32, 64);
+    let bCnt = wgBufFromExternal(12i32, 16);
+
+    // 1. Element-wise WGSL compute kernel with Vec3 + select + float/int atomics
+    let kElem = compileWgslElements("wg_cloth_step", 64, () -> {
+        let hp = useWgBufF(bPos);
+        let ho = useWgBufF(bOut);
+        let hc = useWgBufI(bCnt);
+        let tid = threadId();
+        let x = hp @ tid;
+        let clamped = selectF(x >~ 0.5, x * 2.0, x + 1.0);
+        wgAtomicAddF(ho, tid % i32(16), clamped);
+        wgAtomicAddI(hc, i32(0), i32(1))
+    });
+    let wgslOk = strContains(kElem.wgsl, "@compute @workgroup_size(64, 1, 1)")
+        && strContains(kElem.wgsl, "var<uniform> dims: vec4<u32>;")
+        && strContains(kElem.wgsl, "var<storage, read> sc: array<u32>;")
+        && strContains(kElem.wgsl, "array<atomic<u32>>")
+        && strContains(kElem.wgsl, "atomicCompareExchangeWeak(")
+        && strContains(kElem.wgsl, "array<atomic<i32>>")
+        && strContains(kElem.wgsl, "atomicAdd(")
+        && strContains(kElem.wgsl, "select(");
+    check("WGSL codegen (element-wise, uniform sc, select, f32 CAS atomic, i32 atomic)", wgslOk);
+
+    // 2. Tiled shared memory + workgroupBarrier + warpReduceMax/Sum
+    let kTiled = compileWgslTiled("wg_softmax", 4, 32, () -> {
+        let hp = useWgBufF(bPos);
+        let ho = useWgBufF(bOut);
+        let sh = sharedNewF(32);
+        let lid = localId();
+        sharedWriteF(sh, lid, hp @ lid);
+        barrier();
+        let mx = warpReduceMax(sharedReadF(sh, lid));
+        let ex = kExp(sharedReadF(sh, lid) - mx);
+        let sm = warpReduceSum(ex);
+        kWrite(ho, lid, ex / sm)
+    });
+    let tiledOk = strContains(kTiled.wgsl, "@compute @workgroup_size(32, 1, 1)")
+        && strContains(kTiled.wgsl, "var<workgroup> sh0: array<f32, 32>;")
+        && strContains(kTiled.wgsl, "var<workgroup> sdr_warp_tmp: array<f32, 32>;")
+        && strContains(kTiled.wgsl, "workgroupBarrier();");
+    check("WGSL codegen (workgroup sharedMem, workgroupBarrier, warpReduce)", tiledOk);
+
+    // 3. Reverse-mode AD compiled directly to WGSL forward + backward pair
+    let grads: Vec WgBuf = vecNew();
+    vecPush(grads, wgBufFromExternal(20i32, 64));
+    vecPush(grads, wgBufFromExternal(21i32, 64));
+    let adOk = match tryCompileWgslWithGrad("wg_ad_sq", 64, grads, () -> {
+        let hp = useWgBufF(bPos);
+        let ho = useWgBufF(bOut);
+        let tid = threadId();
+        let x = hp @ tid;
+        kWrite(ho, tid, x * x + kSin(x))
+    }) {
+        Ok((fk, bk)) -> strContains(fk.wgsl, "sin(")
+            && strContains(bk.wgsl, "cos(")
+            && strContains(bk.wgsl, "atomicCompareExchangeWeak("),
+        Err(_) -> false,
+    };
+    check("WGSL reverse-mode AD (tryCompileWgslWithGrad fwd + bwd WGSL)", adOk);
+
+    // 4. Pluggable WgComputeHost caching + zero-recompile scalar update
+    let compileCalls = cell 0;
+    let dispatchCalls = cell 0;
+    let lastWgX = cell 0i32;
+    let host = WgComputeHost {
+        compilePipeline: (_sig, _entry, _src) -> {
+            compileCalls <- @compileCalls + 1;
+            intToI32(@compileCalls)
+        },
+        dispatchKernel: (_pid, _bufs, _sc, _gx, _gy, _bs, wgX) -> {
+            dispatchCalls <- @dispatchCalls + 1;
+            lastWgX <- wgX
+        },
+    };
+    wgDispatch(host, kElem);
+    wgSetScalarF32(kElem, 0, 0.75);
+    wgDispatch(host, kElem);
+    check("WebGPU WgComputeHost caches pipeline across dispatches (1 compile, 2 dispatches)",
+          @compileCalls == 1 && @dispatchCalls == 2 && @lastWgX == 1i32)
+}
+
 def main(): Void = {
     printLn("=== kernel.sdr M1 + M2 + M3 Test Suite ===");
     testCudaCodegen();
@@ -1440,6 +1574,10 @@ def main(): Void = {
     };
 
     // Contract & grid-blocking regressions
+    testWgslAndWebGpu();
+    testLinalg3D(Cpu, "CPU");
+    if (metalAvailable()) testLinalg3D(Metal(0), "Metal") else ();
+
     check("Contract calcNumBlocks positive & zero/neg guards",
           calcNumBlocks(1000, 256) == ((1000 - 1) / 256) + 1 &&
           calcNumBlocks(256, 256) == 1 && calcNumBlocks(1, 256) == 1 &&

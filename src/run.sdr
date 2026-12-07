@@ -7,6 +7,7 @@ use std.vec.{Vec, vecNew, vecPush, vecClear, vecLen, vecGet, vecSet}
 use std.map.{Map, mapNew, mapGet, mapInsert}
 use std.str.intToStr
 use kernel.device.{Device, Cpu, Metal, Cuda, RawBuf, syncDevice, rawBufSyncToDeviceMode}
+use kernel.field.withRawBufCapture
 use kernel.metal.{metalCompileKernelOwned, metalDispatch, metalSync}
 use kernel.cuda.{cudaCompileKernelOwned, cudaDispatchDev, cudaSyncDev, cudaUnloadModule}
 use kernel.ir.{KernelIR, KBuilder, LaunchMode, LaunchElements, LaunchBlocks, builderNew, builderFinish, withActiveBuilder, irWrittenBufSlots}
@@ -223,31 +224,34 @@ def packCompiled(
     }
 }
 
-def compileBuilt(dev: Device, b: KBuilder, gridX: Int, gridY: Int, blockSize: Int, byGroups: Bool): CompiledKernel = {
+def compileBuilt(dev: Device, b: KBuilder, capturedBufs: Vec RawBuf, gridX: Int, gridY: Int, blockSize: Int, byGroups: Bool): CompiledKernel = {
     cellSet(gTraceCount, cellGet(gTraceCount) + 1);
     let ir = builderFinish(b);
     let (handle, handleOwner, cudaFn) = compileHandlesForDevice(dev, ir);
     let writtenSlots = irWrittenBufSlots(ir);
-    packCompiled(dev, handle, handleOwner, cudaFn, b.capturedBufs, writtenSlots, b.scalarBits, gridX, gridY, blockSize, byGroups)
+    packCompiled(dev, handle, handleOwner, cudaFn, capturedBufs, writtenSlots, b.scalarBits, gridX, gridY, blockSize, byGroups)
 }
 
 pub def compileElements(dev: Device, name: String, count: Int, buildFn: () -> Void): CompiledKernel = {
     let b = builderNew(name, LaunchElements);
-    withActiveBuilder(b, buildFn);
-    compileBuilt(dev, b, count, 1, 256, false)
+    let capturedBufs: Vec RawBuf = vecNew();
+    withRawBufCapture(capturedBufs, () -> withActiveBuilder(b, buildFn));
+    compileBuilt(dev, b, capturedBufs, count, 1, 256, false)
 }
 
 pub def compileTiled(dev: Device, name: String, nBlocks: Int, blockSize: Int, buildFn: () -> Void): CompiledKernel = {
     let b = builderNew(name, LaunchBlocks(blockSize));
-    withActiveBuilder(b, buildFn);
-    compileBuilt(dev, b, nBlocks, 1, blockSize, true)
+    let capturedBufs: Vec RawBuf = vecNew();
+    withRawBufCapture(capturedBufs, () -> withActiveBuilder(b, buildFn));
+    compileBuilt(dev, b, capturedBufs, nBlocks, 1, blockSize, true)
 }
 
 // 2D Tiled Grid Dispatch (`nBlocksX x nBlocksY` threadgroups of `blockSize` threads each).
 pub def compileTiled2D(dev: Device, name: String, nBlocksX: Int, nBlocksY: Int, blockSize: Int, buildFn: () -> Void): CompiledKernel = {
     let b = builderNew(name, LaunchBlocks(blockSize));
-    withActiveBuilder(b, buildFn);
-    compileBuilt(dev, b, nBlocksX, nBlocksY, blockSize, true)
+    let capturedBufs: Vec RawBuf = vecNew();
+    withRawBufCapture(capturedBufs, () -> withActiveBuilder(b, buildFn));
+    compileBuilt(dev, b, capturedBufs, nBlocksX, nBlocksY, blockSize, true)
 }
 
 pub def tryCompileWithGrad(
@@ -259,23 +263,24 @@ pub def tryCompileWithGrad(
 ): Result (CompiledKernel, CompiledKernel) String = {
     cellSet(gTraceCount, cellGet(gTraceCount) + 1);
     let b = builderNew(name, LaunchElements);
-    withActiveBuilder(b, buildFn);
+    let capturedBufs: Vec RawBuf = vecNew();
+    withRawBufCapture(capturedBufs, () -> withActiveBuilder(b, buildFn));
     let fwdIr = builderFinish(b);
     match checkDifferentiable(fwdIr) {
         Some(reason) -> Err(reason),
-        None -> if (vecLen(gradBufs) != vecLen(b.capturedBufs)) {
-            Err("gradBufs length (" + intToStr(vecLen(gradBufs)) + ") does not match captured buffer count (" + intToStr(vecLen(b.capturedBufs)) + ")")
+        None -> if (vecLen(gradBufs) != vecLen(capturedBufs)) {
+            Err("gradBufs length (" + intToStr(vecLen(gradBufs)) + ") does not match captured buffer count (" + intToStr(vecLen(capturedBufs)) + ")")
         } else {
             let (fwdHandle, fwdOwner, fwdCu) = compileHandlesForDevice(dev, fwdIr);
             let fwdWritten = irWrittenBufSlots(fwdIr);
-            let fwdK = packCompiled(dev, fwdHandle, fwdOwner, fwdCu, b.capturedBufs, fwdWritten, b.scalarBits, count, 1, 256, false);
+            let fwdK = packCompiled(dev, fwdHandle, fwdOwner, fwdCu, capturedBufs, fwdWritten, b.scalarBits, count, 1, 256, false);
 
             let (bwdIr, bwdSc) = buildBackwardIR(b, fwdIr);
             let (bwdHandle, bwdOwner, bwdCu) = compileHandlesForDevice(dev, bwdIr);
             let allBwdBufs: Vec RawBuf = vecNew();
             let i = cellNew(0);
-            while (cellGet(i) < vecLen(b.capturedBufs)) {
-                match vecGet(b.capturedBufs, cellGet(i)) {
+            while (cellGet(i) < vecLen(capturedBufs)) {
+                match vecGet(capturedBufs, cellGet(i)) {
                     Some(rb) -> vecPush(allBwdBufs, rb),
                     None -> (),
                 };

@@ -14,7 +14,7 @@
 use std.option.{Option, Some, None}
 use std.vec.{Vec, vecNew, vecPush, vecLen, vecGet}
 use std.str.intToStr
-use kernel.device.f32ToBits
+use kernel.ir.f32ToBits
 use kernel.ir.{
     KernelIR, KBuilder, LaunchMode, LaunchElements,
     ScalarTy, TyF32, TyI32, TyBool, TyF16, TyBF16,

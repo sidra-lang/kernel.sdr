@@ -12,7 +12,10 @@ use std.vec.{Vec, vecNew, vecPush, vecClear, vecLen, vecGet, vecSet}
 use std.buf.{StringBuf, bufNew, bufPushStr, bufToString}
 use std.str.intToStr
 use std.sha256.sha256Hex
-use kernel.device.{RawBuf, f32ToBits}
+
+/// Lossless IEEE-754 float32 bitcast to 32-bit integer (pure built-in, Native/JS/WasmGC portable).
+pub verified def f32ToBits(v: Float): Int =
+    f32ToBits32(floatToF32(v))
 
 pub data ScalarTy : Eq {
     TyF32,
@@ -151,7 +154,7 @@ pub data KBuilder {
     nextId: Cell Int,
     nextVar: Cell Int,
     bufTys: Vec ScalarTy,
-    capturedBufs: Vec RawBuf,
+    capturedHandles: Vec Int,
     sharedDecls: Vec SharedDecl,
     tileDecls: Vec TileDecl,
     scalarBits: Vec Int,
@@ -176,11 +179,7 @@ pub def withActiveBuilder(b: KBuilder, f: () -> a): a = {
 
 pub def activeBuilder(): KBuilder = match cellGet(gActiveBuilder) {
     Some(b) -> b,
-    None -> {
-        printLn("[kernel.ir] FATAL: eDSL expression constructed outside compile/launch kernel scope");
-        sys.proc.exit(1);
-        builderNew("<invalid>", LaunchElements)
-    },
+    None -> panic("[kernel.ir] FATAL: eDSL expression constructed outside compile/launch kernel scope"),
 }
 
 pub verified def builderNew(name: String, mode: LaunchMode): KBuilder = {
@@ -193,7 +192,7 @@ pub verified def builderNew(name: String, mode: LaunchMode): KBuilder = {
         nextId: cellNew(0),
         nextVar: cellNew(0),
         bufTys: vecNew(),
-        capturedBufs: vecNew(),
+        capturedHandles: vecNew(),
         sharedDecls: vecNew(),
         tileDecls: vecNew(),
         scalarBits: vecNew(),
@@ -260,11 +259,19 @@ pub verified def allocVarId(b: KBuilder): Int = {
     vid
 }
 
-// Auto-capture a RawBuf into the builder and return its bound slot index.
-pub verified def captureBufSlot(b: KBuilder, rb: RawBuf, ty: ScalarTy): Int = {
+// Allocate a buffer binding slot of type `ty` and record an optional opaque external handle ID.
+pub verified def allocBufSlot(b: KBuilder, ty: ScalarTy): Int = {
     let slot = vecLen(b.bufTys);
     vecPush(b.bufTys, ty);
-    vecPush(b.capturedBufs, rb);
+    vecPush(b.capturedHandles, -1);
+    slot
+}
+
+// Auto-capture an opaque external buffer handle ID (e.g. WebGPU GPUBuffer handle) into the builder.
+pub verified def captureHandleSlot(b: KBuilder, handleId: Int, ty: ScalarTy): Int = {
+    let slot = vecLen(b.bufTys);
+    vecPush(b.bufTys, ty);
+    vecPush(b.capturedHandles, handleId);
     slot
 }
 
@@ -625,11 +632,48 @@ def markWrittenStmts(written: Vec Bool, stmts: Vec Stmt): Void = {
 pub def irWrittenBufSlots(ir: KernelIR): Vec Bool = {
     let nb = vecLen(ir.bufTys);
     let written: Vec Bool = vecNew();
-    let i = cellNew(0);
-    while (cellGet(i) < nb) {
+    let i = cell 0;
+    while (@i < nb) {
         vecPush(written, false);
-        cellSet(i, cellGet(i) + 1)
+        i <- @i + 1
     };
     markWrittenStmts(written, ir.body);
     written
+}
+
+def markAtomicStmts(atomics: Vec Bool, stmts: Vec Stmt): Void = {
+    let n = vecLen(stmts);
+    let i = cell 0;
+    while (@i < n) {
+        match vecGet(stmts, @i) {
+            Some(st) -> match st {
+                SAtomic(_, slot, _, _, _) -> vecSet(atomics, slot, true),
+                SIf(_, thenB, elseB) -> {
+                    markAtomicStmts(atomics, thenB);
+                    markAtomicStmts(atomics, elseB)
+                },
+                SFor(_, _, _, _, bodyB) -> markAtomicStmts(atomics, bodyB),
+                SWhile(condB, _, bodyB) -> {
+                    markAtomicStmts(atomics, condB);
+                    markAtomicStmts(atomics, bodyB)
+                },
+                _ -> (),
+            },
+            None -> (),
+        };
+        i <- @i + 1
+    }
+}
+
+// Compute which buffer slots are targeted by any `SAtomic` statement in `ir`.
+pub def irAtomicBufSlots(ir: KernelIR): Vec Bool = {
+    let nb = vecLen(ir.bufTys);
+    let atomics: Vec Bool = vecNew();
+    let i = cell 0;
+    while (@i < nb) {
+        vecPush(atomics, false);
+        i <- @i + 1
+    };
+    markAtomicStmts(atomics, ir.body);
+    atomics
 }

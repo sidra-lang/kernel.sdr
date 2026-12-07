@@ -1,0 +1,20 @@
+// WasmGC compilation & runtime smoke test for `kernel.webgpu` + `kernel.edsl` + `kernel.linalg` + `kernel.ad`.
+use kernel.edsl.{f32, threadId, kSin, (@), kWrite}
+use kernel.linalg.{Vec3, vec3, cross3, normalize3, dot3}
+use kernel.webgpu.{wgBufFromExternal, useWgBufF, compileWgslElements, wgAtomicAddF}
+
+pub def build_demo_wgsl(): String = {
+    let bIn = wgBufFromExternal(1i32, 128);
+    let bOut = wgBufFromExternal(2i32, 128);
+    let k = compileWgslElements("wasm_cloth_kernel", 128, () -> {
+        let hi = useWgBufF(bIn);
+        let ho = useWgBufF(bOut);
+        let tid = threadId();
+        let x = hi @ tid;
+        let v = normalize3(cross3(vec3(x, f32(1.0), f32(0.0)), vec3(f32(0.0), f32(0.0), f32(1.0))));
+        wgAtomicAddF(ho, tid, dot3(v, vec3(f32(1.0), f32(0.0), f32(0.0))) + kSin(x))
+    });
+    k.wgsl
+}
+
+pub def main(): Void = printLn(build_demo_wgsl())

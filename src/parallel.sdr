@@ -1,0 +1,42 @@
+// Block collectives and numeric encodings. Pure eDSL, usable on WasmGC.
+use kernel.ir.{activeBuilder, LaunchElements, LaunchBlocks}
+use kernel.edsl.{
+    ExprF, ExprI, i32, localId, sharedMemI, sharedReadI, sharedWriteI,
+    workgroupBarrier, selectI, geI, kMaxI, bitXor, bitAnd, shr, f32ToBits, bitsToF32
+}
+
+/// Exclusive sum within this block, including non-power-of-two block sizes.
+/// Call uniformly, passing zero in inactive lanes. The result resets per group.
+pub def blockExclusiveScanI(value: ExprI): ExprI = {
+    let b = activeBuilder();
+    let width = match b.launchMode {
+        LaunchBlocks(n) -> n,
+        LaunchElements -> panic("blockExclusiveScanI requires LaunchBlocks"),
+    };
+    let scratch = sharedMemI(width);
+    let lane = localId();
+    let zero = i32(0);
+    let sum = cell value;
+    let stride = cell 1;
+    // Unroll Hillis-Steele while tracing. The second barrier protects readers
+    // from the next round's writes, including on the CPU phase scheduler.
+    while (@stride < width) {
+        sharedWriteI(scratch, lane, @sum);
+        workgroupBarrier();
+        let step = i32(@stride);
+        let left = sharedReadI(scratch, kMaxI(zero, lane - step));
+        workgroupBarrier();
+        sum <- @sum + selectI(geI(lane, step), left, zero);
+        stride <- @stride * 2
+    };
+    @sum - value
+}
+
+// Negative IEEE values sort in reverse magnitude order. Flip their magnitude
+// bits only. The transform is its own inverse and preserves all positive keys.
+def flipMagnitude(bits: ExprI): ExprI =
+    bitXor(bits, bitAnd(shr(bits, i32(31)), i32(2147483647)))
+
+/// Signed integer key for non-NaN floats, with -0 ordered just before +0.
+pub def kFloatToOrderedI32(value: ExprF): ExprI = flipMagnitude(f32ToBits(value))
+pub def kOrderedI32ToFloat(key: ExprI): ExprF = bitsToF32(flipMagnitude(key))

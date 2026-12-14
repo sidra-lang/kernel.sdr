@@ -19,6 +19,55 @@ Staged GPU/CPU Kernel, Decoupled SNode Data-Layout & Differentiable Compute fram
 sidra test
 ```
 
+## Block kernels and atomics (0.3)
+
+Use `kernel.run.launchTiled(device, name, groups, width, build)` on native devices
+or `kernel.webgpu.compileWgslBlocks(name, groups, width, build)` on WebGPU.
+Both trace `LaunchBlocks(width)`. Each group runs exactly `width` lanes. The
+caller guards tail accesses and keeps every barrier in uniform control flow.
+Element launches reject shared memory and barriers.
+
+```sdr
+// Inside a block kernel, using kernel.edsl and kernel.parallel
+let gid = globalId();
+let active = ltI(gid, paramI32(n));
+let x = varNewI(i32(0));
+ifThen(active, () -> varSetI(x, wgReadI(input, gid)));
+let prefix = blockExclusiveScanI(varGetI(x));
+ifThen(active, () -> wgWriteI(output, gid, prefix))
+```
+
+- `blockExclusiveScanI(value)` sums earlier lanes in this group. Each group
+  starts at zero. It uses one shared i32 per lane and supports arbitrary positive
+  workgroup widths within device limits. Pass a 0/1 predicate for local compaction.
+- `globalId()`, `groupId()` and `localId()` are the x indices. Use `sharedMemI(n)`
+  or `sharedMemF(n)` for scratch space. `workgroupBarrier()` orders shared memory
+  and `storageBarrier()` orders storage memory within one group. A separate
+  dispatch is needed for synchronization across groups.
+- `kernel.field` exposes `atomicLoadI`, `atomicStoreI`, `atomicAddI`, `atomicMinI`,
+  `atomicMaxI`, `atomicOrI`, `atomicFetchAddI`, `atomicFetchMinI`, `atomicFetchMaxI`,
+  `atomicFetchOrI`, `atomicCasI`, `atomicLoadF`, `atomicStoreF` and `atomicAddF`.
+  WebGPU uses the same operations with the `wgAtomic` prefix. Fetch operations
+  return the old value. `wgAtomicCasI(h, i, expected, desired)` returns the observed
+  value and replaces it only on equality. For unordered append, use
+  `wgAtomicFetchAddI(counter, i32(0), i32(1))` as the destination index in a
+  sufficiently large buffer. Capture a buffer once and reuse the handle so
+  ordinary reads and writes on that binding also use atomic access.
+- `kernel.edsl` provides `bitAnd`, `bitOr`, `bitXor`, `shl`, arithmetic `shr`,
+  `f32ToBits` and `bitsToF32`. Shift counts use the low five bits.
+  `kernel.parallel.kFloatToOrderedI32` encodes non-NaN floats for signed i32
+  min/max. Positive values retain their IEEE bits. Decode with `kOrderedI32ToFloat`.
+- For hand-built IR, `tryEmitMslKernel` and `tryEmitWgslKernel` return `Err`
+  for unsupported atomic operations or invalid launch modes.
+
+### Browser regression test
+
+From the package root, generate the WGSL with
+`sidra run --pkg kernel=src tests/webgpu_collectives.sdr`. Serve the root on
+localhost and open `tests/webgpu_collectives.html` in a WebGPU browser.
+The page uses the bundled host, checks shader diagnostics and validation scopes,
+and compares append, fetch, CAS, bit keys and per-group scans against CPU results.
+
 ## Roadmap
 
 - **M1 (Done)**: Staged eDSL + Structured SSA IR + Generic ADT `SoA`/`AoS` `StructField` + Multi-Core CPU & Zero-C Metal backends + MPM88 & tiled reduction.

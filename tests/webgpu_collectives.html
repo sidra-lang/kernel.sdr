@@ -1,0 +1,101 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>kernel.sdr WebGPU collectives</title>
+<pre id="result"></pre>
+<script type="module">
+import {KernelWebGpuHost} from "../host/web/kernel_webgpu.js";
+
+const result = document.querySelector("#result");
+const log = line => result.textContent += line + "\n";
+const requireEqual = (value, expected, label) => {
+  if (value !== expected) throw new Error(label + ": got " + value + ", expected " + expected);
+};
+const bits = x => new Int32Array(new Float32Array([x]).buffer)[0];
+
+async function run() {
+  const adapter = await navigator.gpu.requestAdapter();
+  if (!adapter) throw new Error("No adapter");
+  const {vendor, architecture, isFallbackAdapter} = adapter.info;
+  log(JSON.stringify({vendor, architecture, isFallbackAdapter}));
+  const device = await adapter.requestDevice();
+  const errors = [];
+  device.onuncapturederror = e => errors.push(e.error.message);
+  const host = new KernelWebGpuHost(device);
+  const pipelines = {};
+  for (const name of ["append", "cas", "scan"]) {
+    const response = await fetch("../build/" + name + ".wgsl", {cache: "no-store"});
+    if (!response.ok) throw new Error("Missing " + name + ".wgsl");
+    const code = await response.text();
+    device.pushErrorScope("validation");
+    const info = await device.createShaderModule({code}).getCompilationInfo();
+    for (const msg of info.messages) log(name + " " + msg.type + " " + msg.lineNum + " " + msg.message);
+    requireEqual(info.messages.filter(m => m.type === "error").length, 0, name + " compilation errors");
+    pipelines[name] = host.compilePipeline(name, "k_main", code);
+    const error = await device.popErrorScope();
+    if (error) throw error;
+    log(name + " compiled, 0 errors");
+  }
+
+  async function execute(name, arrays, grid, groups, scalars = []) {
+    device.pushErrorScope("validation");
+    host.beginBatch();
+    const ids = arrays.map(a => {
+      const id = host.allocStorageBuffer(a.byteLength);
+      device.queue.writeBuffer(host.buffers.get(id), 0, a);
+      return id;
+    });
+    if (groups) host.dispatch(pipelines[name], ids, scalars, grid, 1, 64, groups);
+    const encoder = device.createCommandEncoder();
+    const reads = ids.map(id => {
+      const src = host.buffers.get(id);
+      const dst = device.createBuffer({size: src.size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST});
+      encoder.copyBufferToBuffer(src, 0, dst, 0, src.size);
+      return dst;
+    });
+    device.queue.submit([encoder.finish()]);
+    const error = await device.popErrorScope();
+    if (error) throw error;
+    return Promise.all(reads.map(async (buf, i) => {
+      await buf.mapAsync(GPUMapMode.READ);
+      const out = new Int32Array(buf.getMappedRange().slice(0));
+      buf.destroy();
+      host.buffers.get(ids[i]).destroy();
+      host.buffers.delete(ids[i]);
+      return out;
+    }));
+  }
+
+  const zeros = n => new Int32Array(n);
+  const [state, ids, pos, keys] = await execute("append",
+    [new Int32Array([0, 0, bits(1), 0]), zeros(4096), zeros(4096), zeros(4096)], 4096, 64);
+  [-2048, 2047, bits(1 / 4096), 4096].forEach((v, i) => requireEqual(state[i], v, "state " + i));
+  for (let i = 0; i < 4096; i++) {
+    requireEqual(ids[pos[i]], i, "append " + i);
+    const x = ((i * 73) ^ 149) & 4095;
+    requireEqual(keys[i], bits((x + 1) / 4096) ^ (i | 256), "key " + i);
+  }
+  log("state=[" + state + "], 4096/4096 append and bit keys exact");
+  const [old, floats] = await execute("cas", [zeros(512), zeros(64)], 1, 1);
+  const expected = [-33, 5, -7, 8, 11, 11, -33, bits(2)];
+  old.forEach((v, i) => requireEqual(v, expected[i >> 6], "fetch/CAS " + i));
+  floats.forEach((v, i) => requireEqual(v, bits(2), "float add " + i));
+  log("CAS, fetch, atomic load/store and f32 CAS add exact in all 64 lanes");
+  for (const n of [0, 1, 63, 64, 65, 1000]) {
+    const groups = Math.ceil(n / 64);
+    const src = zeros(n + 1).map((_, i) => i % 7 - 2);
+    const [, dst] = await execute("scan", [src, zeros(n + 1).fill(-999)], groups, groups, [n]);
+    let acc = 0;
+    for (let i = 0; i < n; i++) {
+      if (i % 64 === 0) acc = 0;
+      requireEqual(dst[i], acc, "scan " + i);
+      acc += src[i];
+    }
+    requireEqual(dst[n], -999, "tail guard");
+    log("scan n=" + n + ", groups=" + groups + ", all exact, tail intact");
+  }
+  await device.queue.onSubmittedWorkDone();
+  if (errors.length) throw new Error(errors.join("\n"));
+  log("PASS: 0 WebGPU validation errors");
+}
+run().catch(e => log("FAIL: " + e.message + "\n" + e.stack));
+</script>

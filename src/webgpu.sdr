@@ -18,7 +18,9 @@ use kernel.ir.{
 use kernel.edsl.{
     ExprF, ExprI, KRead, KWrite,
     bufReadF, bufWriteF, bufAtomicAddF,
-    bufReadI, bufWriteI, bufAtomicAddI, bufAtomicOrI
+    bufReadI, bufWriteI, bufAtomicAddI, bufAtomicOrI,
+    bufAtomicLoadF, bufAtomicStoreF, bufAtomicLoadI, bufAtomicStoreI, bufAtomicMinI, bufAtomicMaxI,
+    bufAtomicFetchAddI, bufAtomicFetchMinI, bufAtomicFetchMaxI, bufAtomicFetchOrI, bufAtomicCasI
 }
 use kernel.ad.{buildBackwardIR, checkDifferentiable}
 use kernel.codegen_wgsl.{emitWgslKernel, emitWgslKernelNamed}
@@ -81,6 +83,31 @@ pub def wgReadI(h: WgHandleI, i: ExprI): ExprI = bufReadI(h.slot, i)
 pub def wgWriteI(h: WgHandleI, i: ExprI, v: ExprI): Void = bufWriteI(h.slot, i, v)
 pub def wgAtomicAddI(h: WgHandleI, i: ExprI, v: ExprI): Void = bufAtomicAddI(h.slot, i, v)
 pub def wgAtomicOrI(h: WgHandleI, i: ExprI, v: ExprI): Void = bufAtomicOrI(h.slot, i, v)
+
+pub def wgAtomicLoadF(h: WgHandleF, i: ExprI): ExprF =
+    bufAtomicLoadF(h.slot, i)
+pub def wgAtomicStoreF(h: WgHandleF, i: ExprI, v: ExprF): Void =
+    bufAtomicStoreF(h.slot, i, v)
+pub def wgAtomicLoadI(h: WgHandleI, i: ExprI): ExprI =
+    bufAtomicLoadI(h.slot, i)
+pub def wgAtomicStoreI(h: WgHandleI, i: ExprI, v: ExprI): Void =
+    bufAtomicStoreI(h.slot, i, v)
+pub def wgAtomicMinI(h: WgHandleI, i: ExprI, v: ExprI): Void =
+    bufAtomicMinI(h.slot, i, v)
+pub def wgAtomicMaxI(h: WgHandleI, i: ExprI, v: ExprI): Void =
+    bufAtomicMaxI(h.slot, i, v)
+pub def wgAtomicFetchAddI(h: WgHandleI, i: ExprI, v: ExprI): ExprI =
+    bufAtomicFetchAddI(h.slot, i, v)
+pub def wgAtomicFetchMinI(h: WgHandleI, i: ExprI, v: ExprI): ExprI =
+    bufAtomicFetchMinI(h.slot, i, v)
+pub def wgAtomicFetchMaxI(h: WgHandleI, i: ExprI, v: ExprI): ExprI =
+    bufAtomicFetchMaxI(h.slot, i, v)
+pub def wgAtomicFetchOrI(h: WgHandleI, i: ExprI, v: ExprI): ExprI =
+    bufAtomicFetchOrI(h.slot, i, v)
+
+/// Return the observed old value. Replace only if it equals expected.
+pub def wgAtomicCasI(h: WgHandleI, i: ExprI, expected: ExprI, desired: ExprI): ExprI =
+    bufAtomicCasI(h.slot, i, expected, desired)
 
 instance KRead WgHandleF ExprF { def (@)(h: WgHandleF, i: ExprI): ExprF = wgReadF(h, i) }
 instance KWrite WgHandleF ExprF { def kWrite(h: WgHandleF, i: ExprI, v: ExprF): Void = wgWriteF(h, i, v) }
@@ -164,6 +191,10 @@ pub def compileWgslTiled(name: String, nBlocks: Int, blockSize: Int, buildFn: ()
     let ir = builderFinish(b);
     packWgCompiled(name, "k_main", ir, b.capturedHandles, b.scalarBits, nBlocks, 1, blockSize, true)
 }
+
+/// Dispatch exactly nBlocks full workgroups. Guard tail accesses in the kernel.
+pub def compileWgslBlocks(name: String, nBlocks: Int, blockSize: Int, buildFn: () -> Void): WgCompiledKernel =
+    compileWgslTiled(name, nBlocks, blockSize, buildFn)
 
 /// Trace a 2D tiled/workgroup `kernel.edsl` closure into a WGSL WebGPU compute kernel.
 pub def compileWgslTiled2D(name: String, nBlocksX: Int, nBlocksY: Int, blockSize: Int, buildFn: () -> Void): WgCompiledKernel = {
@@ -269,7 +300,7 @@ pub def wgDispatch(host: WgComputeHost, k: WgCompiledKernel): Void = {
     let wgX = if (k.byGroups) k.gridX else {
         if (k.gridX <= 0) 0 else ((k.gridX - 1) / k.blockSize) + 1
     };
-    if (wgX > 0) {
+    if (wgX > 0 && k.gridY > 0) {
         host.dispatchKernel(
             pid,
             bufs,

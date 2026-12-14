@@ -18,6 +18,8 @@ use kernel.ir.{
     UnaryOp, OpNeg, OpAbs, OpSqrt, OpRsqrt, OpExp, OpLog, OpSin, OpCos, OpTanh, OpFloor, OpCeil, OpI2F, OpF2I, OpNot,
     BinOp, OpAdd, OpSub, OpMul, OpDiv, OpMod, OpLt, OpLe, OpGt, OpGe, OpEq, OpNe, OpAnd, OpOr, OpMin, OpMax, OpAtan2,
     OpBitAnd, OpBitOr, OpBitXor, OpShl, OpShr,
+    OpF32ToBits, OpBitsToF32, RvAtomicLoad, RvAtomicFetchI, RvAtomicCasI,
+    irAtomicBufSlots, SStorageBarrier, SAtomicStore, slotFlag,
     AtomicOp, AtomAdd, AtomMin, AtomMax, AtomOr,
     RVal, RvScalarF32, RvScalarI32, RvLitI32, RvLitBool,
     RvThreadId, RvBlockId, RvBlockIdY, RvLocalId, RvGridDim, RvGridDimY, RvBlockDim,
@@ -80,6 +82,7 @@ verified def stmtsContainBarrier(stmts: Vec Stmt): Bool = {
     while (cellGet(i) < n && !cellGet(found)) {
         match vecGet(stmts, cellGet(i)) {
             Some(st) -> match st {
+                SStorageBarrier -> found <- true,
                 SBarrier -> cellSet(found, true),
                 STileFill(_, _) -> cellSet(found, true),
                 STileLoad(_, _, _, _, _, _, _, _, _) -> cellSet(found, true),
@@ -102,7 +105,23 @@ verified def stmtsContainBarrier(stmts: Vec Stmt): Bool = {
     cellGet(found)
 }
 
-verified def emitCRVal(sb: StringBuf, rv: RVal, suffix: String): Void = match rv {
+def cFetch(op: AtomicOp, ptr: String, v: String): String = {
+    let name = match op {
+        AtomAdd -> "atomic_fetch_add_explicit", AtomOr -> "atomic_fetch_or_explicit",
+        AtomMin -> "sdr_min_i32", AtomMax -> "sdr_max_i32",
+    };
+    name + "((_Atomic int32_t*)" + ptr + ", " + v + ", memory_order_relaxed)"
+}
+
+def cLoad(ty: ScalarTy, ptr: String): String =
+    if (ty == TyF32) "sdr_u32_to_f32(atomic_load_explicit((_Atomic uint32_t*)" + ptr + ", memory_order_relaxed))"
+    else "atomic_load_explicit((_Atomic int32_t*)" + ptr + ", memory_order_relaxed)"
+
+def cStore(ty: ScalarTy, ptr: String, v: String): String =
+    if (ty == TyF32) "atomic_store_explicit((_Atomic uint32_t*)" + ptr + ", sdr_f32_to_u32(" + v + "), memory_order_relaxed)"
+    else "atomic_store_explicit((_Atomic int32_t*)" + ptr + ", " + v + ", memory_order_relaxed)"
+
+verified def emitCRVal(sb: StringBuf, atomics: Vec Bool, rv: RVal, suffix: String): Void = match rv {
     RvScalarF32(s) -> { bufPushStr(sb, "sdr_u32_to_f32(sc["); bufPushStr(sb, intToStr(s)); bufPushStr(sb, "])") },
     RvScalarI32(s) -> { bufPushStr(sb, "(int32_t)(sc["); bufPushStr(sb, intToStr(s)); bufPushStr(sb, "])") },
     RvLitI32(v) -> bufPushStr(sb, intToStr(v)),
@@ -132,6 +151,8 @@ verified def emitCRVal(sb: StringBuf, rv: RVal, suffix: String): Void = match rv
             OpCeil -> { bufPushStr(sb, "ceilf("); bufPushStr(sb, va); bufPushStr(sb, ")") },
             OpI2F -> { bufPushStr(sb, "((float)"); bufPushStr(sb, va); bufPushStr(sb, ")") },
             OpF2I -> { bufPushStr(sb, "((int32_t)"); bufPushStr(sb, va); bufPushStr(sb, ")") },
+            OpF32ToBits -> bufPushStr(sb, "(int32_t)sdr_f32_to_u32(" + va + ")"),
+            OpBitsToF32 -> bufPushStr(sb, "sdr_u32_to_f32(" + va + ")"),
             OpNot -> { bufPushStr(sb, "(!"); bufPushStr(sb, va); bufPushStr(sb, ")") },
         }
     },
@@ -141,6 +162,8 @@ verified def emitCRVal(sb: StringBuf, rv: RVal, suffix: String): Void = match rv
         match op {
             OpMin -> { bufPushStr(sb, "(("); bufPushStr(sb, va); bufPushStr(sb, " < "); bufPushStr(sb, vb); bufPushStr(sb, ") ? "); bufPushStr(sb, va); bufPushStr(sb, " : "); bufPushStr(sb, vb); bufPushStr(sb, ")") },
             OpMax -> { bufPushStr(sb, "(("); bufPushStr(sb, va); bufPushStr(sb, " > "); bufPushStr(sb, vb); bufPushStr(sb, ") ? "); bufPushStr(sb, va); bufPushStr(sb, " : "); bufPushStr(sb, vb); bufPushStr(sb, ")") },
+            OpShl -> bufPushStr(sb, "((int)((uint32_t)" + va + " << (" + vb + " & 31)))"),
+            OpShr -> bufPushStr(sb, "(" + va + " >> (" + vb + " & 31))"),
             OpAtan2 -> { bufPushStr(sb, "atan2f("); bufPushStr(sb, va); bufPushStr(sb, ", "); bufPushStr(sb, vb); bufPushStr(sb, ")") },
             _ -> {
                 let sym = match op {
@@ -160,8 +183,6 @@ verified def emitCRVal(sb: StringBuf, rv: RVal, suffix: String): Void = match rv
                     OpBitAnd -> " & ",
                     OpBitOr -> " | ",
                     OpBitXor -> " ^ ",
-                    OpShl -> " << ",
-                    OpShr -> " >> ",
                     _ -> " + ",
                 };
                 bufPushStr(sb, "("); bufPushStr(sb, va); bufPushStr(sb, sym); bufPushStr(sb, vb); bufPushStr(sb, ")")
@@ -174,7 +195,16 @@ verified def emitCRVal(sb: StringBuf, rv: RVal, suffix: String): Void = match rv
         bufPushStr(sb, " : v"); bufPushStr(sb, intToStr(e)); bufPushStr(sb, suffix); bufPushStr(sb, ")")
     },
     RvLoadLocal(vid) -> { bufPushStr(sb, "l"); bufPushStr(sb, intToStr(vid)); bufPushStr(sb, suffix) },
-    RvLoadBuf(slot, ty, idx) -> match ty {
+    RvAtomicFetchI(op, slot, idx, v) ->
+        bufPushStr(sb, cFetch(op, "&b" + intToStr(slot) + "[v" + intToStr(idx) + suffix + "]", "v" + intToStr(v) + suffix)),
+    RvAtomicCasI(slot, idx, expected, desired) ->
+        bufPushStr(sb, "sdr_cas_i32(&b" + intToStr(slot) + "[v" + intToStr(idx) + suffix + "]"
+            + ", v" + intToStr(expected) + suffix + ", v" + intToStr(desired) + suffix + ")"),
+    RvAtomicLoad(slot, ty, idx) ->
+        bufPushStr(sb, cLoad(ty, "&b" + intToStr(slot) + "[v" + intToStr(idx) + suffix + "]")),
+    RvLoadBuf(slot, ty, idx) -> if (slotFlag(atomics, slot)) {
+        bufPushStr(sb, cLoad(ty, "&b" + intToStr(slot) + "[v" + intToStr(idx) + suffix + "]"))
+    } else match ty {
         TyF16 -> {
             bufPushStr(sb, "sdr_f16_to_f32(b"); bufPushStr(sb, intToStr(slot));
             bufPushStr(sb, "[v"); bufPushStr(sb, intToStr(idx)); bufPushStr(sb, suffix); bufPushStr(sb, "])")
@@ -194,7 +224,7 @@ verified def emitCRVal(sb: StringBuf, rv: RVal, suffix: String): Void = match rv
     },
 }
 
-verified def emitCStmtsFlat(sb: StringBuf, stmts: Vec Stmt, depth: Int): Void = {
+verified def emitCStmtsFlat(sb: StringBuf, atomics: Vec Bool, stmts: Vec Stmt, depth: Int): Void = {
     let n = vecLen(stmts);
     let i = cellNew(0);
     while (cellGet(i) < n) {
@@ -203,7 +233,7 @@ verified def emitCStmtsFlat(sb: StringBuf, stmts: Vec Stmt, depth: Int): Void = 
                 SLet(id, ty, rv) -> {
                     pushIndent(sb, depth);
                     bufPushStr(sb, cTy(ty)); bufPushStr(sb, " v"); bufPushStr(sb, intToStr(id));
-                    bufPushStr(sb, " = "); emitCRVal(sb, rv, ""); bufPushStr(sb, ";\n")
+                    bufPushStr(sb, " = "); emitCRVal(sb, atomics, rv, ""); bufPushStr(sb, ";\n")
                 },
                 SAlloca(vid, ty, initId) -> {
                     pushIndent(sb, depth);
@@ -215,7 +245,14 @@ verified def emitCStmtsFlat(sb: StringBuf, stmts: Vec Stmt, depth: Int): Void = 
                     bufPushStr(sb, "l"); bufPushStr(sb, intToStr(vid));
                     bufPushStr(sb, " = v"); bufPushStr(sb, intToStr(valId)); bufPushStr(sb, ";\n")
                 },
-                SStoreBuf(slot, ty, idx, valId) -> {
+                SAtomicStore(slot, ty, idx, valId) -> {
+                    pushIndent(sb, depth);
+                    bufPushStr(sb, cStore(ty, "&b" + intToStr(slot) + "[v" + intToStr(idx) + "]", "v" + intToStr(valId)) + ";\n")
+                },
+                SStoreBuf(slot, ty, idx, valId) -> if (slotFlag(atomics, slot)) {
+                    pushIndent(sb, depth);
+                    bufPushStr(sb, cStore(ty, "&b" + intToStr(slot) + "[v" + intToStr(idx) + "]", "v" + intToStr(valId)) + ";\n")
+                } else {
                     pushIndent(sb, depth);
                     bufPushStr(sb, "b"); bufPushStr(sb, intToStr(slot));
                     bufPushStr(sb, "[v"); bufPushStr(sb, intToStr(idx));
@@ -232,33 +269,24 @@ verified def emitCStmtsFlat(sb: StringBuf, stmts: Vec Stmt, depth: Int): Void = 
                     bufPushStr(sb, "] = v"); bufPushStr(sb, intToStr(valId)); bufPushStr(sb, ";\n")
                 },
                 SAtomic(op, slot, ty, idx, valId) -> {
+                    let ptr = "&b" + intToStr(slot) + "[v" + intToStr(idx) + "]";
+                    let v = "v" + intToStr(valId);
                     pushIndent(sb, depth);
-                    match (op, ty) {
-                        (AtomAdd, TyI32) -> {
-                            bufPushStr(sb, "sdr_atomic_add_i32(&b"); bufPushStr(sb, intToStr(slot));
-                            bufPushStr(sb, "[v"); bufPushStr(sb, intToStr(idx));
-                            bufPushStr(sb, "], v"); bufPushStr(sb, intToStr(valId)); bufPushStr(sb, ");\n")
-                        },
-                        (AtomOr, TyI32) -> {
-                            bufPushStr(sb, "sdr_atomic_or_i32(&b"); bufPushStr(sb, intToStr(slot));
-                            bufPushStr(sb, "[v"); bufPushStr(sb, intToStr(idx));
-                            bufPushStr(sb, "], v"); bufPushStr(sb, intToStr(valId)); bufPushStr(sb, ");\n")
-                        },
-                        _ -> {
-                            bufPushStr(sb, "sdr_atomic_add_f32(&b"); bufPushStr(sb, intToStr(slot));
-                            bufPushStr(sb, "[v"); bufPushStr(sb, intToStr(idx));
-                            bufPushStr(sb, "], v"); bufPushStr(sb, intToStr(valId)); bufPushStr(sb, ");\n")
-                        },
-                    }
+                    let call = match (op, ty) {
+                        (_, TyI32) -> cFetch(op, ptr, v),
+                        (AtomAdd, TyF32) -> "sdr_atomic_add_f32(" + ptr + ", " + v + ")",
+                        _ -> panic("unsupported CPU atomic"),
+                    };
+                    bufPushStr(sb, call + ";\n")
                 },
                 SIf(c, tb, eb) -> {
                     pushIndent(sb, depth);
                     bufPushStr(sb, "if (v"); bufPushStr(sb, intToStr(c)); bufPushStr(sb, ") {\n");
-                    emitCStmtsFlat(sb, tb, depth + 1);
+                    emitCStmtsFlat(sb, atomics, tb, depth + 1);
                     if (vecLen(eb) > 0) {
                         pushIndent(sb, depth);
                         bufPushStr(sb, "} else {\n");
-                        emitCStmtsFlat(sb, eb, depth + 1);
+                        emitCStmtsFlat(sb, atomics, eb, depth + 1);
                         pushIndent(sb, depth);
                         bufPushStr(sb, "}\n")
                     } else {
@@ -275,20 +303,21 @@ verified def emitCStmtsFlat(sb: StringBuf, stmts: Vec Stmt, depth: Int): Void = 
                     bufPushStr(sb, "; l"); bufPushStr(sb, intToStr(iv));
                     bufPushStr(sb, " += v"); bufPushStr(sb, intToStr(step));
                     bufPushStr(sb, ") {\n");
-                    emitCStmtsFlat(sb, body, depth + 1);
+                    emitCStmtsFlat(sb, atomics, body, depth + 1);
                     pushIndent(sb, depth);
                     bufPushStr(sb, "}\n")
                 },
                 SWhile(cs, cv, body) -> {
                     pushIndent(sb, depth);
                     bufPushStr(sb, "for (;;) {\n");
-                    emitCStmtsFlat(sb, cs, depth + 1);
+                    emitCStmtsFlat(sb, atomics, cs, depth + 1);
                     pushIndent(sb, depth + 1);
                     bufPushStr(sb, "if (!v"); bufPushStr(sb, intToStr(cv)); bufPushStr(sb, ") break;\n");
-                    emitCStmtsFlat(sb, body, depth + 1);
+                    emitCStmtsFlat(sb, atomics, body, depth + 1);
                     pushIndent(sb, depth);
                     bufPushStr(sb, "}\n")
                 },
+                SStorageBarrier -> (),
                 SBarrier -> (),
                 STileFill(_, _) -> (),
                 STileLoad(_, _, _, _, _, _, _, _, _) -> (),
@@ -337,7 +366,7 @@ verified def emitPhaseDecls(sb: StringBuf, stmts: Vec Stmt, bs: Int): Void = {
     }
 }
 
-verified def emitCStmtsIndexed(sb: StringBuf, stmts: Vec Stmt, depth: Int): Void = {
+verified def emitCStmtsIndexed(sb: StringBuf, atomics: Vec Bool, stmts: Vec Stmt, depth: Int): Void = {
     let sfx = "[sdr_lid]";
     let n = vecLen(stmts);
     let i = cellNew(0);
@@ -347,7 +376,7 @@ verified def emitCStmtsIndexed(sb: StringBuf, stmts: Vec Stmt, depth: Int): Void
                 SLet(id, _, rv) -> {
                     pushIndent(sb, depth);
                     bufPushStr(sb, "v"); bufPushStr(sb, intToStr(id)); bufPushStr(sb, sfx);
-                    bufPushStr(sb, " = "); emitCRVal(sb, rv, sfx); bufPushStr(sb, ";\n")
+                    bufPushStr(sb, " = "); emitCRVal(sb, atomics, rv, sfx); bufPushStr(sb, ";\n")
                 },
                 SAlloca(vid, _, initId) -> {
                     pushIndent(sb, depth);
@@ -359,7 +388,14 @@ verified def emitCStmtsIndexed(sb: StringBuf, stmts: Vec Stmt, depth: Int): Void
                     bufPushStr(sb, "l"); bufPushStr(sb, intToStr(vid)); bufPushStr(sb, sfx);
                     bufPushStr(sb, " = v"); bufPushStr(sb, intToStr(valId)); bufPushStr(sb, sfx); bufPushStr(sb, ";\n")
                 },
-                SStoreBuf(slot, ty, idx, valId) -> {
+                SAtomicStore(slot, ty, idx, valId) -> {
+                    pushIndent(sb, depth);
+                    bufPushStr(sb, cStore(ty, "&b" + intToStr(slot) + "[v" + intToStr(idx) + sfx + "]", "v" + intToStr(valId) + sfx) + ";\n")
+                },
+                SStoreBuf(slot, ty, idx, valId) -> if (slotFlag(atomics, slot)) {
+                    pushIndent(sb, depth);
+                    bufPushStr(sb, cStore(ty, "&b" + intToStr(slot) + "[v" + intToStr(idx) + sfx + "]", "v" + intToStr(valId) + sfx) + ";\n")
+                } else {
                     pushIndent(sb, depth);
                     bufPushStr(sb, "b"); bufPushStr(sb, intToStr(slot));
                     bufPushStr(sb, "[v"); bufPushStr(sb, intToStr(idx)); bufPushStr(sb, sfx);
@@ -376,33 +412,24 @@ verified def emitCStmtsIndexed(sb: StringBuf, stmts: Vec Stmt, depth: Int): Void
                     bufPushStr(sb, "] = v"); bufPushStr(sb, intToStr(valId)); bufPushStr(sb, sfx); bufPushStr(sb, ";\n")
                 },
                 SAtomic(op, slot, ty, idx, valId) -> {
+                    let ptr = "&b" + intToStr(slot) + "[v" + intToStr(idx) + sfx + "]";
+                    let v = "v" + intToStr(valId) + sfx;
                     pushIndent(sb, depth);
-                    match (op, ty) {
-                        (AtomAdd, TyI32) -> {
-                            bufPushStr(sb, "sdr_atomic_add_i32(&b"); bufPushStr(sb, intToStr(slot));
-                            bufPushStr(sb, "[v"); bufPushStr(sb, intToStr(idx)); bufPushStr(sb, sfx);
-                            bufPushStr(sb, "], v"); bufPushStr(sb, intToStr(valId)); bufPushStr(sb, sfx); bufPushStr(sb, ");\n")
-                        },
-                        (AtomOr, TyI32) -> {
-                            bufPushStr(sb, "sdr_atomic_or_i32(&b"); bufPushStr(sb, intToStr(slot));
-                            bufPushStr(sb, "[v"); bufPushStr(sb, intToStr(idx)); bufPushStr(sb, sfx);
-                            bufPushStr(sb, "], v"); bufPushStr(sb, intToStr(valId)); bufPushStr(sb, sfx); bufPushStr(sb, ");\n")
-                        },
-                        _ -> {
-                            bufPushStr(sb, "sdr_atomic_add_f32(&b"); bufPushStr(sb, intToStr(slot));
-                            bufPushStr(sb, "[v"); bufPushStr(sb, intToStr(idx)); bufPushStr(sb, sfx);
-                            bufPushStr(sb, "], v"); bufPushStr(sb, intToStr(valId)); bufPushStr(sb, sfx); bufPushStr(sb, ");\n")
-                        },
-                    }
+                    let call = match (op, ty) {
+                        (_, TyI32) -> cFetch(op, ptr, v),
+                        (AtomAdd, TyF32) -> "sdr_atomic_add_f32(" + ptr + ", " + v + ")",
+                        _ -> panic("unsupported CPU atomic"),
+                    };
+                    bufPushStr(sb, call + ";\n")
                 },
                 SIf(c, tb, eb) -> {
                     pushIndent(sb, depth);
                     bufPushStr(sb, "if (v"); bufPushStr(sb, intToStr(c)); bufPushStr(sb, sfx); bufPushStr(sb, ") {\n");
-                    emitCStmtsIndexed(sb, tb, depth + 1);
+                    emitCStmtsIndexed(sb, atomics, tb, depth + 1);
                     if (vecLen(eb) > 0) {
                         pushIndent(sb, depth);
                         bufPushStr(sb, "} else {\n");
-                        emitCStmtsIndexed(sb, eb, depth + 1);
+                        emitCStmtsIndexed(sb, atomics, eb, depth + 1);
                         pushIndent(sb, depth);
                         bufPushStr(sb, "}\n")
                     } else {
@@ -419,20 +446,21 @@ verified def emitCStmtsIndexed(sb: StringBuf, stmts: Vec Stmt, depth: Int): Void
                     bufPushStr(sb, "; l"); bufPushStr(sb, intToStr(iv)); bufPushStr(sb, sfx);
                     bufPushStr(sb, " += v"); bufPushStr(sb, intToStr(step)); bufPushStr(sb, sfx);
                     bufPushStr(sb, ") {\n");
-                    emitCStmtsIndexed(sb, body, depth + 1);
+                    emitCStmtsIndexed(sb, atomics, body, depth + 1);
                     pushIndent(sb, depth);
                     bufPushStr(sb, "}\n")
                 },
                 SWhile(cs, cv, body) -> {
                     pushIndent(sb, depth);
                     bufPushStr(sb, "for (;;) {\n");
-                    emitCStmtsIndexed(sb, cs, depth + 1);
+                    emitCStmtsIndexed(sb, atomics, cs, depth + 1);
                     pushIndent(sb, depth + 1);
                     bufPushStr(sb, "if (!v"); bufPushStr(sb, intToStr(cv)); bufPushStr(sb, sfx); bufPushStr(sb, ") break;\n");
-                    emitCStmtsIndexed(sb, body, depth + 1);
+                    emitCStmtsIndexed(sb, atomics, body, depth + 1);
                     pushIndent(sb, depth);
                     bufPushStr(sb, "}\n")
                 },
+                SStorageBarrier -> (),
                 SBarrier -> (),
                 STileFill(_, _) -> (),
                 STileLoad(_, _, _, _, _, _, _, _, _) -> (),
@@ -465,7 +493,7 @@ verified def cTileBinExpr(op: BinOp, a: String, b: String): String = match op {
     _ -> "(" + a + " + " + b + ")",
 }
 
-verified def emitCPhased(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, bs: Int, depth: Int): Void = {
+verified def emitCPhased(sb: StringBuf, atomics: Vec Bool, stmts: Vec Stmt, tiles: Vec TileDecl, bs: Int, depth: Int): Void = {
     let phaseBuf: Vec Stmt = vecNew();
     let flushPhase = () -> {
         if (vecLen(phaseBuf) > 0) {
@@ -473,7 +501,7 @@ verified def emitCPhased(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, bs
             bufPushStr(sb, "for (int32_t sdr_lid = 0; sdr_lid < "); bufPushStr(sb, intToStr(bs)); bufPushStr(sb, "; ++sdr_lid) {\n");
             pushIndent(sb, depth + 1);
             bufPushStr(sb, "int32_t sdr_tid = sdr_bid * "); bufPushStr(sb, intToStr(bs)); bufPushStr(sb, " + sdr_lid;\n");
-            emitCStmtsIndexed(sb, phaseBuf, depth + 1);
+            emitCStmtsIndexed(sb, atomics, phaseBuf, depth + 1);
             pushIndent(sb, depth);
             bufPushStr(sb, "}\n");
             vecClear(phaseBuf)
@@ -484,6 +512,7 @@ verified def emitCPhased(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, bs
     while (cellGet(i) < n) {
         match vecGet(stmts, cellGet(i)) {
             Some(st) -> match st {
+                SStorageBarrier -> flushPhase(),
                 SBarrier -> flushPhase(),
                 STileFill(tid, valId) -> {
                     flushPhase();
@@ -505,10 +534,11 @@ verified def emitCPhased(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, bs
                     pushIndent(sb, depth + 1);
                     bufPushStr(sb, "if (_gr >= 0 && _gr < v"); bufPushStr(sb, intToStr(vr));
                     bufPushStr(sb, "[0] && _gc >= 0 && _gc < v"); bufPushStr(sb, intToStr(vc)); bufPushStr(sb, "[0]) ");
-                    let loadExpr = match ty {
+                    let target = "b" + intToStr(slot) + "[_gr * v" + intToStr(st) + "[0] + _gc]";
+                    let loadExpr = if (slotFlag(atomics, slot)) cLoad(ty, "&" + target) else match ty {
                         TyF16 -> "sdr_f16_to_f32(b" + intToStr(slot) + "[_gr * v" + intToStr(st) + "[0] + _gc])",
                         TyBF16 -> "sdr_bf16_to_f32(b" + intToStr(slot) + "[_gr * v" + intToStr(st) + "[0] + _gc])",
-                        _ -> "b" + intToStr(slot) + "[_gr * v" + intToStr(st) + "[0] + _gc]",
+                        _ -> target,
                     };
                     bufPushStr(sb, "t"); bufPushStr(sb, intToStr(tid)); bufPushStr(sb, "[_r * "); bufPushStr(sb, intToStr(c));
                     bufPushStr(sb, " + _c] = "); bufPushStr(sb, loadExpr);
@@ -535,9 +565,10 @@ verified def emitCPhased(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, bs
                         TyBF16 -> "sdr_f32_to_bf16(" + srcVal + ")",
                         _ -> srcVal,
                     };
-                    bufPushStr(sb, "b"); bufPushStr(sb, intToStr(slot));
-                    bufPushStr(sb, "[_gr * v"); bufPushStr(sb, intToStr(st)); bufPushStr(sb, "[0] + _gc] = ");
-                    bufPushStr(sb, storeExpr); bufPushStr(sb, ";\n");
+                    let target = "b" + intToStr(slot) + "[_gr * v" + intToStr(st) + "[0] + _gc]";
+                    let store = if (slotFlag(atomics, slot)) cStore(ty, "&" + target, storeExpr)
+                        else target + " = " + storeExpr;
+                    bufPushStr(sb, store + ";\n");
                     pushIndent(sb, depth);
                     bufPushStr(sb, "}\n")
                 },
@@ -668,7 +699,7 @@ verified def emitCPhased(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, bs
                         bufPushStr(sb, "for (int32_t _k = 0; _k < "); bufPushStr(sb, intToStr(bs));
                         bufPushStr(sb, "; ++_k) l"); bufPushStr(sb, intToStr(iv));
                         bufPushStr(sb, "[_k] = u_iv_"); bufPushStr(sb, intToStr(iv)); bufPushStr(sb, ";\n");
-                        emitCPhased(sb, body, tiles, bs, depth + 1);
+                        emitCPhased(sb, atomics, body, tiles, bs, depth + 1);
                         pushIndent(sb, depth);
                         bufPushStr(sb, "}\n")
                     } else vecPush(phaseBuf, st),
@@ -677,10 +708,10 @@ verified def emitCPhased(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, bs
                         flushPhase();
                         pushIndent(sb, depth);
                         bufPushStr(sb, "for (;;) {\n");
-                        emitCPhased(sb, cs, tiles, bs, depth + 1);
+                        emitCPhased(sb, atomics, cs, tiles, bs, depth + 1);
                         pushIndent(sb, depth + 1);
                         bufPushStr(sb, "if (!v"); bufPushStr(sb, intToStr(cv)); bufPushStr(sb, "[0]) break;\n");
-                        emitCPhased(sb, body, tiles, bs, depth + 1);
+                        emitCPhased(sb, atomics, body, tiles, bs, depth + 1);
                         pushIndent(sb, depth);
                         bufPushStr(sb, "}\n")
                     } else vecPush(phaseBuf, st),
@@ -689,11 +720,11 @@ verified def emitCPhased(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, bs
                         flushPhase();
                         pushIndent(sb, depth);
                         bufPushStr(sb, "if (v"); bufPushStr(sb, intToStr(c)); bufPushStr(sb, "[0]) {\n");
-                        emitCPhased(sb, tb, tiles, bs, depth + 1);
+                        emitCPhased(sb, atomics, tb, tiles, bs, depth + 1);
                         if (vecLen(eb) > 0) {
                             pushIndent(sb, depth);
                             bufPushStr(sb, "} else {\n");
-                            emitCPhased(sb, eb, tiles, bs, depth + 1);
+                            emitCPhased(sb, atomics, eb, tiles, bs, depth + 1);
                             pushIndent(sb, depth);
                             bufPushStr(sb, "}\n")
                         } else {
@@ -711,6 +742,7 @@ verified def emitCPhased(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, bs
 }
 
 pub verified def emitCpuKernelC(ir: KernelIR): String = {
+    let atomics = irAtomicBufSlots(ir);
     let sb = bufNew();
     bufPushStr(sb, "#include <stdint.h>\n#include <stdbool.h>\n#include <math.h>\n#include <string.h>\n#include <stdatomic.h>\n#include <pthread.h>\n\n");
     bufPushStr(sb, "static inline float sdr_u32_to_f32(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }\n");
@@ -728,10 +760,20 @@ pub verified def emitCpuKernelC(ir: KernelIR): String = {
     bufPushStr(sb, "    uint32_t nxt_u; memcpy(&nxt_u, &nxt, 4);\n");
     bufPushStr(sb, "    if (atomic_compare_exchange_weak_explicit(addr, &expected, nxt_u, memory_order_relaxed, memory_order_relaxed)) break;\n");
     bufPushStr(sb, "  }\n}\n\n");
-    bufPushStr(sb, "static inline void sdr_atomic_add_i32(int32_t* ptr, int32_t val) {\n");
-    bufPushStr(sb, "  atomic_fetch_add_explicit((_Atomic int32_t*)ptr, val, memory_order_relaxed);\n}\n\n");
-    bufPushStr(sb, "static inline void sdr_atomic_or_i32(int32_t* ptr, int32_t val) {\n");
-    bufPushStr(sb, "  atomic_fetch_or_explicit((_Atomic int32_t*)ptr, val, memory_order_relaxed);\n}\n\n");
+    bufPushStr(sb, "static inline int32_t sdr_cas_i32(int32_t* p, int32_t expected, int32_t desired) {\n");
+    bufPushStr(sb, "  atomic_compare_exchange_strong_explicit((_Atomic int32_t*)p, &expected, desired, memory_order_relaxed, memory_order_relaxed);\n");
+    bufPushStr(sb, "  return expected;\n");
+    bufPushStr(sb, "}\n");
+    bufPushStr(sb, "static inline int32_t sdr_min_i32(_Atomic int32_t* p, int32_t v, memory_order order) {\n");
+    bufPushStr(sb, "  int32_t old = atomic_load_explicit(p, order);\n");
+    bufPushStr(sb, "  while (v < old && !atomic_compare_exchange_weak_explicit(p, &old, v, order, order)) {}\n");
+    bufPushStr(sb, "  return old;\n");
+    bufPushStr(sb, "}\n");
+    bufPushStr(sb, "static inline int32_t sdr_max_i32(_Atomic int32_t* p, int32_t v, memory_order order) {\n");
+    bufPushStr(sb, "  int32_t old = atomic_load_explicit(p, order);\n");
+    bufPushStr(sb, "  while (v > old && !atomic_compare_exchange_weak_explicit(p, &old, v, order, order)) {}\n");
+    bufPushStr(sb, "  return old;\n");
+    bufPushStr(sb, "}\n");
     bufPushStr(sb, "static void k_range(void** bufs, const uint32_t* sc, int32_t start_x, int32_t end_x, int32_t grid_x, int32_t grid_y, int32_t block_size) {\n");
     bufPushStr(sb, "  (void)sc; (void)grid_x; (void)grid_y; (void)block_size;\n");
     let nb = vecLen(ir.bufTys);
@@ -780,11 +822,11 @@ pub verified def emitCpuKernelC(ir: KernelIR): String = {
             };
             if (ir.hasBarrier) {
                 emitPhaseDecls(sb, ir.body, bs);
-                emitCPhased(sb, ir.body, ir.tileDecls, bs, 2)
+                emitCPhased(sb, atomics, ir.body, ir.tileDecls, bs, 2)
             } else {
                 bufPushStr(sb, "    for (int32_t sdr_lid = 0; sdr_lid < "); bufPushStr(sb, intToStr(bs)); bufPushStr(sb, "; ++sdr_lid) {\n");
                 bufPushStr(sb, "      int32_t sdr_tid = sdr_bid * "); bufPushStr(sb, intToStr(bs)); bufPushStr(sb, " + sdr_lid;\n");
-                emitCStmtsFlat(sb, ir.body, 3);
+                emitCStmtsFlat(sb, atomics, ir.body, 3);
                 bufPushStr(sb, "    }\n")
             };
             bufPushStr(sb, "  }\n")
@@ -795,7 +837,7 @@ pub verified def emitCpuKernelC(ir: KernelIR): String = {
             bufPushStr(sb, "    int32_t sdr_bid = sdr_tid / block_size;\n");
             bufPushStr(sb, "    int32_t sdr_lid = sdr_tid % block_size;\n");
             bufPushStr(sb, "    (void)sdr_bid; (void)sdr_lid;\n");
-            emitCStmtsFlat(sb, ir.body, 2);
+            emitCStmtsFlat(sb, atomics, ir.body, 2);
             bufPushStr(sb, "  }\n")
         },
     };

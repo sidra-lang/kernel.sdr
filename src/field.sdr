@@ -21,6 +21,8 @@ use kernel.edsl.{
     ExprF, ExprI, i32, bitAnd, bitOr, shlI,
     KRead, KWrite,
     bufReadF, bufWriteF, bufAtomicAddF, bufReadI, bufWriteI, bufAtomicAddI, bufAtomicOrI,
+    bufAtomicLoadF, bufAtomicStoreF, bufAtomicLoadI, bufAtomicStoreI, bufAtomicMinI, bufAtomicMaxI,
+    bufAtomicFetchAddI, bufAtomicFetchMinI, bufAtomicFetchMaxI, bufAtomicFetchOrI, bufAtomicCasI,
     bufReadF16, bufWriteF16, bufReadBF16, bufWriteBF16
 }
 use kernel.linalg.{Vec2, Vec3, Vec4, Mat2, Mat3, vec2, vec3, vec4, mat2, mat3}
@@ -368,6 +370,34 @@ pub def read1I(h: HandleI, i: ExprI): ExprI = bufReadI(h.slot, i)
 pub def write1I(h: HandleI, i: ExprI, v: ExprI): Void = bufWriteI(h.slot, i, v)
 pub def atomicAdd1I(h: HandleI, i: ExprI, v: ExprI): Void = bufAtomicAddI(h.slot, i, v)
 pub def atomicOr1I(h: HandleI, i: ExprI, v: ExprI): Void = bufAtomicOrI(h.slot, i, v)
+
+pub def atomicLoadF(h: HandleF, i: ExprI): ExprF =
+    bufAtomicLoadF(h.slot, i)
+pub def atomicStoreF(h: HandleF, i: ExprI, v: ExprF): Void =
+    bufAtomicStoreF(h.slot, i, v)
+pub def atomicLoadI(h: HandleI, i: ExprI): ExprI =
+    bufAtomicLoadI(h.slot, i)
+pub def atomicStoreI(h: HandleI, i: ExprI, v: ExprI): Void =
+    bufAtomicStoreI(h.slot, i, v)
+pub def atomicMinI(h: HandleI, i: ExprI, v: ExprI): Void =
+    bufAtomicMinI(h.slot, i, v)
+pub def atomicMaxI(h: HandleI, i: ExprI, v: ExprI): Void =
+    bufAtomicMaxI(h.slot, i, v)
+pub def atomicFetchAddI(h: HandleI, i: ExprI, v: ExprI): ExprI =
+    bufAtomicFetchAddI(h.slot, i, v)
+pub def atomicFetchMinI(h: HandleI, i: ExprI, v: ExprI): ExprI =
+    bufAtomicFetchMinI(h.slot, i, v)
+pub def atomicFetchMaxI(h: HandleI, i: ExprI, v: ExprI): ExprI =
+    bufAtomicFetchMaxI(h.slot, i, v)
+pub def atomicFetchOrI(h: HandleI, i: ExprI, v: ExprI): ExprI =
+    bufAtomicFetchOrI(h.slot, i, v)
+
+/// Return the observed old value. Replace only if it equals expected.
+pub def atomicCasI(h: HandleI, i: ExprI, expected: ExprI, desired: ExprI): ExprI =
+    bufAtomicCasI(h.slot, i, expected, desired)
+pub def atomicAddI(h: HandleI, i: ExprI, v: ExprI): Void = atomicAdd1I(h, i, v)
+pub def atomicOrI(h: HandleI, i: ExprI, v: ExprI): Void = atomicOr1I(h, i, v)
+pub def atomicAddF(h: HandleF, i: ExprI, v: ExprF): Void = atomicAdd1F(h, i, v)
 
 verified def sfIdx1(h: StructHandle a, elemIdx: ExprI, ch: Int): ExprI = match h.layout {
     SoA -> (ch * h.count) + elemIdx,

@@ -20,13 +20,17 @@ use kernel.device.{
 }
 use kernel.metal.{metalAvailable, metalFlush, metalInFlightBatchCount}
 use kernel.cuda.cudaAvailable
-use kernel.ir.{LaunchBlocks}
+use kernel.ir.{LaunchBlocks, LaunchElements, builderNew, builderFinish, withActiveBuilder, emitStmt, SAtomic, AtomMin, TyF32}
+use kernel.parallel.{blockExclusiveScanI, kFloatToOrderedI32, kOrderedI32ToFloat}
+use kernel.codegen_msl.{emitMslKernel, tryEmitMslKernel}
+use kernel.codegen_cuda.emitCudaKernel
 use kernel.edsl.{
     ExprF, ExprI, f32, i32, paramI32, threadId, blockId, blockIdY, localId, gridDimY,
     warpReduceSum, warpReduceMax,
     ltF, gtF, ltI, geI, eqI, modI, andB, selectF, kSin, kExp, kSqrt, kRsqrt, kLog, kFloor, kClampF, kMaxF, kAtan2, i2f, f2i,
     varNewF, varGetF, varSetF, varAddF, varNewI, varGetI, varSetI,
     kVar, val, (:=), (:+), (<~), (<=~), (>~), (>=~), (==~), (!=~), (@), kWrite,
+    groupId, globalId, bitAnd, bitOr, bitXor, shl, shr, f32ToBits, bitsToF32, storageBarrier,
     sharedNewF, sharedReadF, sharedWriteF, barrier,
     ifThen, ifThenElse, forRange, forRangeStep, whileLoop
 }
@@ -35,9 +39,10 @@ use kernel.tile.{
     mma, tileExp, rowMax, rowSum, subRow, divRow
 }
 use kernel.linalg.{Vec2, Vec3, Vec4, Mat2, Mat3, vec2, vec2Zero, vec3, vec4, mat2, mat3, mat2Identity, mat2Det, mat2InvT, mat2Transpose, outer2, dot3, cross3, norm3, normalize3, mat3Det}
-use kernel.codegen_wgsl.{emitWgslKernel}
+use kernel.codegen_wgsl.{emitWgslKernel, tryEmitWgslKernel}
 use kernel.webgpu.{
     WgBuf, WgComputeHost, wgBufFromExternal, useWgBufF, useWgBufI,
+    compileWgslBlocks, wgAtomicLoadI, wgReadI, wgWriteI, wgAtomicMinI, wgAtomicMaxI, wgAtomicFetchAddI, wgAtomicCasI,
     wgReadF, wgWriteF, wgAtomicAddF, wgAtomicAddI,
     compileWgslElements, compileWgslTiled, tryCompileWgslWithGrad,
     wgSetScalarF32, wgDispatch
@@ -45,6 +50,8 @@ use kernel.webgpu.{
 use kernel.field.{
     LayoutKind, SoA, AoS, Morton, FieldElem, morton2DHost,
     FieldF, field1DF, field1DFFromExternal, field1DFFromExternalCuda, fieldZeroF, fieldGet1F, fieldSet1F, useFieldF, read1F, write1F, atomicAdd1F,
+    fieldSet1I, read1I, atomicLoadI, atomicStoreI, atomicMinI, atomicMaxI, atomicLoadF, atomicStoreF,
+    atomicFetchAddI, atomicFetchMinI, atomicFetchMaxI, atomicFetchOrI, atomicCasI,
     FieldI, field1DI, fieldZeroI, fieldGet1I, useFieldI, write1I, atomicAdd1I,
     FieldF16, field1DF16, fieldGet1F16, fieldSet1F16, useFieldF16, read1F16, write1F16,
     FieldBF16, field1DBF16, fieldGet1BF16, fieldSet1BF16, useFieldBF16, read1BF16, write1BF16,
@@ -1473,15 +1480,209 @@ def testWgslAndWebGpu(): Void = {
           @compileCalls == 1 && @dispatchCalls == 2 && @lastWgX == 1i32)
 }
 
+def testAtomicOps(dev: Device, tag: String): Void = {
+    let n = 4096;
+    let state = field1DI(dev, 4);
+    fieldZeroI(state);
+    fieldSet1I(state, 2, 1065353216);
+    let ids = field1DI(dev, n);
+    let slots = field1DI(dev, n);
+    let keys = field1DI(dev, n);
+    launchElements(dev, "atomic_append", n, () -> {
+        let h = useFieldI(state);
+        let out = useFieldI(ids);
+        let pos = useFieldI(slots);
+        let bits = useFieldI(keys);
+        let i = globalId();
+        let x = bitAnd(bitXor(i * 73, i32(149)), i32(4095));
+        atomicMinI(h, i32(0), x - 2048);
+        atomicMaxI(h, i32(1), x - 2048);
+        let key = kFloatToOrderedI32(i2f(x + 1) / 4096.0);
+        atomicMinI(h, i32(2), key);
+        let slot = atomicFetchAddI(h, i32(3), i32(1));
+        write1I(pos, i, slot);
+        write1I(out, slot, i);
+        let v = bitOr(shl(i, i32(8)), i32(85));
+        write1I(bits, i, shr(f32ToBits(bitsToF32(bitOr(v, i32(1065353216)))), i32(8)))
+    });
+    sync(dev);
+    check(tag + " 4096 signed min/max and exact ordered min 1/4096",
+          fieldGet1I(state, 0) == -2048 && fieldGet1I(state, 1) == 2047 &&
+          fieldGet1I(state, 2) == 964689920);
+    let appendOk = cell (fieldGet1I(state, 3) == n);
+    let bitsOk = cell true;
+    let i = cell 0;
+    while (@i < n) {
+        let slot = fieldGet1I(slots, @i);
+        if (slot < 0 || slot >= n || fieldGet1I(ids, slot) != @i) appendOk <- false else ();
+        if (fieldGet1I(keys, @i) != 4161536 + @i) bitsOk <- false else ();
+        i <- @i + 1
+    };
+    check(tag + " append 4096 unique slots and inverse mapping", @appendOk);
+    check(tag + " bit operations and f32 bitcast", @bitsOk);
+
+    let f = field1DF(dev, 1);
+    launchElements(dev, "atomic_return", 1, () -> {
+        let h = useFieldI(state);
+        let out = useFieldI(keys);
+        let hf = useFieldF(f);
+        let z = i32(0);
+        atomicStoreI(h, z, i32(5));
+        write1I(out, z, atomicFetchMinI(h, z, i32(-7)));
+        write1I(out, i32(1), atomicFetchMaxI(h, z, i32(8)));
+        write1I(out, i32(2), atomicFetchOrI(h, z, i32(3)));
+        write1I(out, i32(3), atomicCasI(h, z, i32(10), i32(-1)));
+        write1I(out, i32(4), atomicCasI(h, z, i32(11), i32(-33)));
+        write1I(out, i32(5), atomicLoadI(h, z));
+        atomicStoreF(hf, z, kOrderedI32ToFloat(kFloatToOrderedI32(f32(-1.25))));
+        atomicAdd1F(hf, z, f32(0.25));
+        write1I(out, i32(6), f32ToBits(atomicLoadF(hf, z)));
+        write1I(out, i32(7), shr(i32(-4), i32(33)))
+    });
+    sync(dev);
+    check(tag + " fetch min/max/or, CAS mismatch + success, atomic i32/f32 load/store",
+          fieldGet1I(keys, 0) == 5 && fieldGet1I(keys, 1) == -7 &&
+          fieldGet1I(keys, 2) == 8 && fieldGet1I(keys, 3) == 11 &&
+          fieldGet1I(keys, 4) == 11 && fieldGet1I(keys, 5) == -33 &&
+          fieldGet1I(keys, 6) == -1082130432 && fieldGet1I(keys, 7) == -2)
+}
+
+def testBlockScan(dev: Device, tag: String, n: Int, width: Int): Void = {
+    let input = field1DI(dev, n + 1);
+    let output = field1DI(dev, n + 1);
+    fieldSet1I(output, n, -999);
+    let i = cell 0;
+    while (@i < n) {
+        fieldSet1I(input, @i, @i % 7 - 2);
+        i <- @i + 1
+    };
+    launchTiled(dev, "scan", calcNumBlocks(n, width), width, () -> {
+        let src = useFieldI(input);
+        let dst = useFieldI(output);
+        let gid = globalId();
+        let active = ltI(gid, paramI32(n));
+        let v = varNewI(i32(0));
+        ifThen(active, () -> varSetI(v, read1I(src, gid)));
+        let sum = blockExclusiveScanI(varGetI(v));
+        ifThen(active, () -> write1I(dst, groupId() * width + localId(), sum))
+    });
+    sync(dev);
+    let ok = cell (fieldGet1I(output, n) == -999);
+    let acc = cell 0;
+    i <- 0;
+    while (@i < n) {
+        if (@i % width == 0) acc <- 0 else ();
+        if (fieldGet1I(output, @i) != @acc) ok <- false else ();
+        acc <- @acc + @i % 7 - 2;
+        i <- @i + 1
+    };
+    check(tag + " block exclusive scan width=" + intToStr(width) + " n=" + intToStr(n), @ok)
+}
+
+def testCollectives(dev: Device, tag: String): Void = {
+    testAtomicOps(dev, tag);
+    testBlockScan(dev, tag, 0, 64);
+    testBlockScan(dev, tag, 1, 64);
+    testBlockScan(dev, tag, 63, 64);
+    testBlockScan(dev, tag, 64, 64);
+    testBlockScan(dev, tag, 65, 64);
+    testBlockScan(dev, tag, 1000, 64);
+    testBlockScan(dev, tag, 129, 63);
+    let exchange = field1DI(dev, 128);
+    launchTiled(dev, "storage_exchange", 1, 64, () -> {
+        let exch = useFieldI(exchange);
+        let lane = localId();
+        atomicStoreI(exch, lane, lane);
+        storageBarrier();
+        let old = atomicFetchAddI(exch, modI(lane + 1, i32(64)), i32(2));
+        write1I(exch, lane + 64, old)
+    });
+    sync(dev);
+    check(tag + " storage barrier and indexed fetch", fieldGet1I(exchange, 0) == 2 &&
+          fieldGet1I(exchange, 127) == 0 && fieldGet1I(exchange, 64) == 1)
+}
+
+def testCollectiveCodegen(): Void = {
+    let build = () -> {
+        let a = useWgBufI(wgBufFromExternal(1i32, 128));
+        let f = useWgBufF(wgBufFromExternal(2i32, 64));
+        let lane = localId();
+        wgWriteI(a, lane, lane);
+        wgWriteF(f, lane, f32(1.0));
+        storageBarrier();
+        wgAtomicMinI(a, lane, i32(-1));
+        wgAtomicMaxI(a, lane, i32(4));
+        let old = wgAtomicFetchAddI(a, lane, i32(3));
+        let v = wgAtomicCasI(a, lane, i32(7), i32(9));
+        wgAtomicAddF(f, lane, wgReadF(f, lane));
+        wgWriteI(a, lane + 64, blockExclusiveScanI(wgReadI(a, lane) + old + v))
+    };
+    let b = builderNew("collective", LaunchBlocks(64));
+    withActiveBuilder(b, build);
+    let ir = builderFinish(b);
+    let m = emitMslKernel(ir);
+    let k = compileWgslBlocks("collective", 2, 64, build);
+    let w = k.wgsl;
+    let cu = emitCudaKernel(ir);
+    check("MSL signed atomics, shared and device barriers", strContains(m, "atomic_fetch_min_explicit") &&
+          strContains(m, "atomic_fetch_max_explicit") && strContains(m, "sdr_cas_i32(&b0") &&
+          strContains(m, "atomic_store_explicit") && strContains(m, "mem_flags::mem_device") &&
+          strContains(m, "mem_flags::mem_threadgroup") && !strContains(m, "if (int(sdr_tid)"));
+    check("WGSL block bindings, strong CAS and uniform barriers", k.byGroups && k.gridX == 2 &&
+          strContains(w, "atomicMin(") && strContains(w, "atomicMax(") && strContains(w, "atomicAdd(") &&
+          strContains(w, "r.exchanged ||") && strContains(w, "atomicLoad(&b0") && strContains(w, "atomicStore(&b0") &&
+          strContains(w, "atomicStore(&b1") && strContains(w, "bitcast<f32>(atomicLoad(&b1") &&
+          strContains(w, "storageBarrier();") && strContains(w, "workgroupBarrier();") && !strContains(w, "return;"));
+    check("CUDA integer fetch, CAS and barriers", strContains(cu, "atomicMin(&b0") &&
+          strContains(cu, "atomicMax(&b0") && strContains(cu, "atomicCAS(&b0") &&
+          strContains(cu, "__syncthreads();") && !strContains(cu, "if (sdr_tid"));
+    let readOnly = compileWgslElements("load_only", 1, () -> {
+        let src = useWgBufI(wgBufFromExternal(1i32, 1));
+        let dst = useWgBufI(wgBufFromExternal(2i32, 1));
+        let saved = wgAtomicLoadI(src, i32(0));
+        ifThen(eqI(saved, i32(0)), () -> {
+            let _ = wgAtomicCasI(dst, i32(0), saved, i32(7));
+            ()
+        })
+    });
+    check("load-only atomic binding and nested CAS write tracking",
+        strContains(readOnly.wgsl, "atomicLoad(&b0") &&
+        match (vecGet(readOnly.writtenBufs, 0), vecGet(readOnly.writtenBufs, 1)) {
+            (Some(false), Some(true)) -> true,
+            _ -> false,
+        });
+    let bad = builderNew("unsupported", LaunchElements);
+    withActiveBuilder(bad, () -> {
+        let x = useWgBufF(wgBufFromExternal(1i32, 1));
+        ifThen(eqI(threadId(), i32(0)), () -> emitStmt(bad, SAtomic(AtomMin, x.slot, TyF32, i32(0).id, f32(0.0).id)))
+    });
+    let invalid = builderFinish(bad);
+    let unsafeLaunch = builderNew("early_exit", LaunchElements);
+    withActiveBuilder(unsafeLaunch, () -> storageBarrier());
+    let elementIR = builderFinish(unsafeLaunch);
+    check("element mode rejects barriers before nonuniform early exit",
+        match (tryEmitMslKernel(elementIR), tryEmitWgslKernel(elementIR)) {
+            (Err(_), Err(_)) -> true,
+            _ -> false,
+        });
+    check("MSL and WGSL reject nested f32 atomicMin before emitting code",
+        match (tryEmitMslKernel(invalid), tryEmitWgslKernel(invalid)) {
+            (Err(a), Err(c)) -> strContains(a, "unsupported atomic") && strContains(c, "unsupported atomic"),
+            _ -> false,
+        })
+}
+
 def main(): Void = {
     printLn("=== kernel.sdr M1 + M2 + M3 Test Suite ===");
     testCudaCodegen();
+    testCollectiveCodegen();
     testCudaExternalLazyHostMirror();
 
     printLn("[CPU Backend (Multi-Core pthread)]");
     testZeroRecompileAndLosslessInt(Cpu, "CPU");
     testZeroCopyExternalBridge(Cpu, "CPU");
     testAtomicScatter(Cpu, "CPU");
+    testCollectives(Cpu, "CPU");
     let cpuLayoutSum = testLayoutDecoupling(Cpu, "CPU");
     testTiledReduction(Cpu, "CPU");
     let (cpuY, cpuVy, cpuBounds, cpuTraces) = runMpm88(Cpu, SoA, 25);
@@ -1506,6 +1707,7 @@ def main(): Void = {
         testZeroRecompileAndLosslessInt(gpu, "Metal");
         testZeroCopyExternalBridge(gpu, "Metal");
         testAtomicScatter(gpu, "Metal");
+        testCollectives(gpu, "Metal");
         let gpuLayoutSum = testLayoutDecoupling(gpu, "Metal");
         check("CPU vs Metal Generic ADT SNode parity", approxEq(cpuLayoutSum, gpuLayoutSum, 1.0e-4));
         testTiledReduction(gpu, "Metal");
@@ -1551,6 +1753,7 @@ def main(): Void = {
         testZeroRecompileAndLosslessInt(cu, "CUDA");
         testCudaExternalLazyEndToEnd(cu);
         testAtomicScatter(cu, "CUDA");
+        testCollectives(cu, "CUDA");
         let cuLayoutSum = testLayoutDecoupling(cu, "CUDA");
         check("CPU vs CUDA Generic ADT SNode parity", approxEq(cpuLayoutSum, cuLayoutSum, 1.0e-4));
         testTiledReduction(cu, "CUDA");

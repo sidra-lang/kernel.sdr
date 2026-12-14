@@ -1,6 +1,7 @@
 // Apple Metal Shading Language (MSL) Codegen (`kernel.codegen_msl`).
 // Lowers structured SSA `KernelIR` directly into runtime-compiled MSL compute shaders.
 
+use std.result.{Result, Ok, Err}
 use std.option.{Option, Some, None}
 use std.vec.{Vec, vecLen, vecGet}
 use std.buf.{StringBuf, bufNew, bufPushStr, bufToString}
@@ -11,6 +12,8 @@ use kernel.ir.{
     UnaryOp, OpNeg, OpAbs, OpSqrt, OpRsqrt, OpExp, OpLog, OpSin, OpCos, OpTanh, OpFloor, OpCeil, OpI2F, OpF2I, OpNot,
     BinOp, OpAdd, OpSub, OpMul, OpDiv, OpMod, OpLt, OpLe, OpGt, OpGe, OpEq, OpNe, OpAnd, OpOr, OpMin, OpMax, OpAtan2,
     OpBitAnd, OpBitOr, OpBitXor, OpShl, OpShr,
+    OpF32ToBits, OpBitsToF32, RvAtomicLoad, RvAtomicFetchI, RvAtomicCasI,
+    irAtomicBufSlots, SStorageBarrier, SAtomicStore, checkedAtomicSlots, slotFlag,
     AtomicOp, AtomAdd, AtomMin, AtomMax, AtomOr,
     RVal, RvScalarF32, RvScalarI32, RvLitI32, RvLitBool,
     RvThreadId, RvBlockId, RvBlockIdY, RvLocalId, RvGridDim, RvGridDimY, RvBlockDim,
@@ -38,7 +41,23 @@ verified def pushIndent(sb: StringBuf, depth: Int): Void = {
     }
 }
 
-verified def emitMslRVal(sb: StringBuf, rv: RVal): Void = match rv {
+def mslFetch(op: AtomicOp, ptr: String, v: String): String = {
+    let name = match op {
+        AtomAdd -> "atomic_fetch_add_explicit", AtomOr -> "atomic_fetch_or_explicit",
+        AtomMin -> "atomic_fetch_min_explicit", AtomMax -> "atomic_fetch_max_explicit",
+    };
+    name + "(reinterpret_cast<device atomic_int*>(" + ptr + "), " + v + ", memory_order_relaxed)"
+}
+
+def mslLoad(ty: ScalarTy, ptr: String): String =
+    if (ty == TyF32) "as_type<float>(atomic_load_explicit(reinterpret_cast<device atomic_uint*>(" + ptr + "), memory_order_relaxed))"
+    else "atomic_load_explicit(reinterpret_cast<device atomic_int*>(" + ptr + "), memory_order_relaxed)"
+
+def mslStore(ty: ScalarTy, ptr: String, v: String): String =
+    if (ty == TyF32) "atomic_store_explicit(reinterpret_cast<device atomic_uint*>(" + ptr + "), as_type<uint>(" + v + "), memory_order_relaxed)"
+    else "atomic_store_explicit(reinterpret_cast<device atomic_int*>(" + ptr + "), " + v + ", memory_order_relaxed)"
+
+verified def emitMslRVal(sb: StringBuf, atomics: Vec Bool, rv: RVal): Void = match rv {
     RvScalarF32(s) -> { bufPushStr(sb, "as_type<float>(sc["); bufPushStr(sb, intToStr(s)); bufPushStr(sb, "])") },
     RvScalarI32(s) -> { bufPushStr(sb, "as_type<int>(sc["); bufPushStr(sb, intToStr(s)); bufPushStr(sb, "])") },
     RvLitI32(v) -> bufPushStr(sb, intToStr(v)),
@@ -68,6 +87,8 @@ verified def emitMslRVal(sb: StringBuf, rv: RVal): Void = match rv {
             OpCeil -> { bufPushStr(sb, "ceil("); bufPushStr(sb, va); bufPushStr(sb, ")") },
             OpI2F -> { bufPushStr(sb, "float("); bufPushStr(sb, va); bufPushStr(sb, ")") },
             OpF2I -> { bufPushStr(sb, "int("); bufPushStr(sb, va); bufPushStr(sb, ")") },
+            OpF32ToBits -> bufPushStr(sb, "as_type<int>(" + va + ")"),
+            OpBitsToF32 -> bufPushStr(sb, "as_type<float>(" + va + ")"),
             OpNot -> { bufPushStr(sb, "(!"); bufPushStr(sb, va); bufPushStr(sb, ")") },
         }
     },
@@ -77,6 +98,8 @@ verified def emitMslRVal(sb: StringBuf, rv: RVal): Void = match rv {
         match op {
             OpMin -> { bufPushStr(sb, "min("); bufPushStr(sb, va); bufPushStr(sb, ", "); bufPushStr(sb, vb); bufPushStr(sb, ")") },
             OpMax -> { bufPushStr(sb, "max("); bufPushStr(sb, va); bufPushStr(sb, ", "); bufPushStr(sb, vb); bufPushStr(sb, ")") },
+            OpShl -> bufPushStr(sb, "((int)((unsigned int)" + va + " << (" + vb + " & 31)))"),
+            OpShr -> bufPushStr(sb, "(" + va + " >> (" + vb + " & 31))"),
             OpAtan2 -> { bufPushStr(sb, "atan2("); bufPushStr(sb, va); bufPushStr(sb, ", "); bufPushStr(sb, vb); bufPushStr(sb, ")") },
             _ -> {
                 let sym = match op {
@@ -96,8 +119,6 @@ verified def emitMslRVal(sb: StringBuf, rv: RVal): Void = match rv {
                     OpBitAnd -> " & ",
                     OpBitOr -> " | ",
                     OpBitXor -> " ^ ",
-                    OpShl -> " << ",
-                    OpShr -> " >> ",
                     _ -> " + ",
                 };
                 bufPushStr(sb, "("); bufPushStr(sb, va); bufPushStr(sb, sym); bufPushStr(sb, vb); bufPushStr(sb, ")")
@@ -110,7 +131,16 @@ verified def emitMslRVal(sb: StringBuf, rv: RVal): Void = match rv {
         bufPushStr(sb, " : v"); bufPushStr(sb, intToStr(e)); bufPushStr(sb, ")")
     },
     RvLoadLocal(vid) -> { bufPushStr(sb, "l"); bufPushStr(sb, intToStr(vid)) },
-    RvLoadBuf(slot, ty, idx) -> match ty {
+    RvAtomicFetchI(op, slot, idx, v) ->
+        bufPushStr(sb, mslFetch(op, "&b" + intToStr(slot) + "[v" + intToStr(idx) + "]", "v" + intToStr(v))),
+    RvAtomicCasI(slot, idx, expected, desired) ->
+        bufPushStr(sb, "sdr_cas_i32(&b" + intToStr(slot) + "[v" + intToStr(idx) + "]"
+            + ", v" + intToStr(expected) + ", v" + intToStr(desired) + ")"),
+    RvAtomicLoad(slot, ty, idx) ->
+        bufPushStr(sb, mslLoad(ty, "&b" + intToStr(slot) + "[v" + intToStr(idx) + "]")),
+    RvLoadBuf(slot, ty, idx) -> if (slotFlag(atomics, slot)) {
+        bufPushStr(sb, mslLoad(ty, "&b" + intToStr(slot) + "[v" + intToStr(idx) + "]"))
+    } else match ty {
         TyF16 -> {
             bufPushStr(sb, "float(b"); bufPushStr(sb, intToStr(slot));
             bufPushStr(sb, "[v"); bufPushStr(sb, intToStr(idx)); bufPushStr(sb, "])")
@@ -145,7 +175,7 @@ verified def mslTileBinExpr(op: BinOp, a: String, b: String): String = match op 
     _ -> "(" + a + " + " + b + ")",
 }
 
-verified def emitMslStmts(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, depth: Int): Void = {
+verified def emitMslStmts(sb: StringBuf, atomics: Vec Bool, stmts: Vec Stmt, tiles: Vec TileDecl, depth: Int): Void = {
     let n = vecLen(stmts);
     let i = cellNew(0);
     while (cellGet(i) < n) {
@@ -154,7 +184,7 @@ verified def emitMslStmts(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, d
                 SLet(id, ty, rv) -> {
                     pushIndent(sb, depth);
                     bufPushStr(sb, mslTy(ty)); bufPushStr(sb, " v"); bufPushStr(sb, intToStr(id));
-                    bufPushStr(sb, " = "); emitMslRVal(sb, rv); bufPushStr(sb, ";\n")
+                    bufPushStr(sb, " = "); emitMslRVal(sb, atomics, rv); bufPushStr(sb, ";\n")
                 },
                 SAlloca(vid, ty, initId) -> {
                     pushIndent(sb, depth);
@@ -166,7 +196,14 @@ verified def emitMslStmts(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, d
                     bufPushStr(sb, "l"); bufPushStr(sb, intToStr(vid));
                     bufPushStr(sb, " = v"); bufPushStr(sb, intToStr(valId)); bufPushStr(sb, ";\n")
                 },
-                SStoreBuf(slot, ty, idx, valId) -> {
+                SAtomicStore(slot, ty, idx, valId) -> {
+                    pushIndent(sb, depth);
+                    bufPushStr(sb, mslStore(ty, "&b" + intToStr(slot) + "[v" + intToStr(idx) + "]", "v" + intToStr(valId)) + ";\n")
+                },
+                SStoreBuf(slot, ty, idx, valId) -> if (slotFlag(atomics, slot)) {
+                    pushIndent(sb, depth);
+                    bufPushStr(sb, mslStore(ty, "&b" + intToStr(slot) + "[v" + intToStr(idx) + "]", "v" + intToStr(valId)) + ";\n")
+                } else {
                     pushIndent(sb, depth);
                     bufPushStr(sb, "b"); bufPushStr(sb, intToStr(slot));
                     bufPushStr(sb, "[v"); bufPushStr(sb, intToStr(idx));
@@ -183,42 +220,24 @@ verified def emitMslStmts(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, d
                     bufPushStr(sb, "] = v"); bufPushStr(sb, intToStr(valId)); bufPushStr(sb, ";\n")
                 },
                 SAtomic(op, slot, ty, idx, valId) -> {
+                    let ptr = "&b" + intToStr(slot) + "[v" + intToStr(idx) + "]";
+                    let v = "v" + intToStr(valId);
                     pushIndent(sb, depth);
-                    match (op, ty) {
-                        (AtomAdd, TyF32) -> {
-                            bufPushStr(sb, "sdr_atomic_add_f32(&b"); bufPushStr(sb, intToStr(slot));
-                            bufPushStr(sb, "[v"); bufPushStr(sb, intToStr(idx));
-                            bufPushStr(sb, "], v"); bufPushStr(sb, intToStr(valId)); bufPushStr(sb, ");\n")
-                        },
-                        (AtomAdd, TyI32) -> {
-                            bufPushStr(sb, "atomic_fetch_add_explicit(reinterpret_cast<device atomic_int*>(&b");
-                            bufPushStr(sb, intToStr(slot));
-                            bufPushStr(sb, "[v"); bufPushStr(sb, intToStr(idx));
-                            bufPushStr(sb, "]), v"); bufPushStr(sb, intToStr(valId));
-                            bufPushStr(sb, ", memory_order_relaxed);\n")
-                        },
-                        (AtomOr, TyI32) -> {
-                            bufPushStr(sb, "atomic_fetch_or_explicit(reinterpret_cast<device atomic_int*>(&b");
-                            bufPushStr(sb, intToStr(slot));
-                            bufPushStr(sb, "[v"); bufPushStr(sb, intToStr(idx));
-                            bufPushStr(sb, "]), v"); bufPushStr(sb, intToStr(valId));
-                            bufPushStr(sb, ", memory_order_relaxed);\n")
-                        },
-                        _ -> {
-                            bufPushStr(sb, "sdr_atomic_add_f32(&b"); bufPushStr(sb, intToStr(slot));
-                            bufPushStr(sb, "[v"); bufPushStr(sb, intToStr(idx));
-                            bufPushStr(sb, "], v"); bufPushStr(sb, intToStr(valId)); bufPushStr(sb, ");\n")
-                        },
-                    }
+                    let call = match (op, ty) {
+                        (_, TyI32) -> mslFetch(op, ptr, v),
+                        (AtomAdd, TyF32) -> "sdr_atomic_add_f32(" + ptr + ", " + v + ")",
+                        _ -> panic("unsupported MSL atomic"),
+                    };
+                    bufPushStr(sb, call + ";\n")
                 },
                 SIf(c, tb, eb) -> {
                     pushIndent(sb, depth);
                     bufPushStr(sb, "if (v"); bufPushStr(sb, intToStr(c)); bufPushStr(sb, ") {\n");
-                    emitMslStmts(sb, tb, tiles, depth + 1);
+                    emitMslStmts(sb, atomics, tb, tiles, depth + 1);
                     if (vecLen(eb) > 0) {
                         pushIndent(sb, depth);
                         bufPushStr(sb, "} else {\n");
-                        emitMslStmts(sb, eb, tiles, depth + 1);
+                        emitMslStmts(sb, atomics, eb, tiles, depth + 1);
                         pushIndent(sb, depth);
                         bufPushStr(sb, "}\n")
                     } else {
@@ -235,19 +254,23 @@ verified def emitMslStmts(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, d
                     bufPushStr(sb, "; l"); bufPushStr(sb, intToStr(iv));
                     bufPushStr(sb, " += v"); bufPushStr(sb, intToStr(step));
                     bufPushStr(sb, ") {\n");
-                    emitMslStmts(sb, body, tiles, depth + 1);
+                    emitMslStmts(sb, atomics, body, tiles, depth + 1);
                     pushIndent(sb, depth);
                     bufPushStr(sb, "}\n")
                 },
                 SWhile(cs, cv, body) -> {
                     pushIndent(sb, depth);
                     bufPushStr(sb, "while (true) {\n");
-                    emitMslStmts(sb, cs, tiles, depth + 1);
+                    emitMslStmts(sb, atomics, cs, tiles, depth + 1);
                     pushIndent(sb, depth + 1);
                     bufPushStr(sb, "if (!v"); bufPushStr(sb, intToStr(cv)); bufPushStr(sb, ") break;\n");
-                    emitMslStmts(sb, body, tiles, depth + 1);
+                    emitMslStmts(sb, atomics, body, tiles, depth + 1);
                     pushIndent(sb, depth);
                     bufPushStr(sb, "}\n")
+                },
+                SStorageBarrier -> {
+                    pushIndent(sb, depth);
+                    bufPushStr(sb, "threadgroup_barrier(mem_flags::mem_device);\n")
                 },
                 SBarrier -> {
                     pushIndent(sb, depth);
@@ -274,10 +297,11 @@ verified def emitMslStmts(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, d
                     pushIndent(sb, depth + 1);
                     bufPushStr(sb, "int _gr = v"); bufPushStr(sb, intToStr(ro));
                     bufPushStr(sb, " + _r; int _gc = v"); bufPushStr(sb, intToStr(co)); bufPushStr(sb, " + _c;\n");
-                    let rawLoad = match bty {
+                    let target = "b" + intToStr(slot) + "[_gr * v" + intToStr(st) + " + _gc]";
+                    let rawLoad = if (slotFlag(atomics, slot)) mslLoad(bty, "&" + target) else match bty {
                         TyF16 -> "float(b" + intToStr(slot) + "[_gr * v" + intToStr(st) + " + _gc])",
                         TyBF16 -> "as_type<float>(uint(b" + intToStr(slot) + "[_gr * v" + intToStr(st) + " + _gc]) << 16)",
-                        _ -> "b" + intToStr(slot) + "[_gr * v" + intToStr(st) + " + _gc]",
+                        _ -> target,
                     };
                     let valExpr = "((_gr >= 0 && _gr < v" + intToStr(vr) + " && _gc >= 0 && _gc < v" + intToStr(vc) + ") ? " + rawLoad + " : v" + intToStr(pv) + ")";
                     pushIndent(sb, depth + 1);
@@ -308,9 +332,10 @@ verified def emitMslStmts(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, d
                         TyBF16 -> "ushort((as_type<uint>(" + srcF + ") + 0x7FFFu + ((as_type<uint>(" + srcF + ") >> 16) & 1u)) >> 16)",
                         _ -> srcF,
                     };
-                    bufPushStr(sb, "b"); bufPushStr(sb, intToStr(slot));
-                    bufPushStr(sb, "[_gr * v"); bufPushStr(sb, intToStr(st)); bufPushStr(sb, " + _gc] = ");
-                    bufPushStr(sb, storeExpr); bufPushStr(sb, ";\n");
+                    let target = "b" + intToStr(slot) + "[_gr * v" + intToStr(st) + " + _gc]";
+                    let store = if (slotFlag(atomics, slot)) mslStore(bty, "&" + target, storeExpr)
+                        else target + " = " + storeExpr;
+                    bufPushStr(sb, store + ";\n");
                     pushIndent(sb, depth);
                     bufPushStr(sb, "}\n");
                     pushIndent(sb, depth);
@@ -464,7 +489,15 @@ verified def emitMslStmts(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, d
     }
 }
 
-pub verified def emitMslKernel(ir: KernelIR): String = {
+pub def tryEmitMslKernel(ir: KernelIR): Result String String = match checkedAtomicSlots(ir) {
+    Err(msg) -> Err(msg),
+    Ok(flags) -> Ok(emitCheckedMsl(ir, flags)),
+}
+
+pub verified def emitMslKernel(ir: KernelIR): String =
+    emitCheckedMsl(ir, irAtomicBufSlots(ir))
+
+verified def emitCheckedMsl(ir: KernelIR, atomics: Vec Bool): String = {
     let sb = bufNew();
     bufPushStr(sb, "#include <metal_stdlib>\nusing namespace metal;\n");
     bufPushStr(sb, "static inline void sdr_atomic_add_f32(device float* ptr, float val) {\n");
@@ -474,6 +507,11 @@ pub verified def emitMslKernel(ir: KernelIR): String = {
     bufPushStr(sb, "    uint next_u = as_type<uint>(as_type<float>(expected) + val);\n");
     bufPushStr(sb, "    if (atomic_compare_exchange_weak_explicit(addr, &expected, next_u, memory_order_relaxed, memory_order_relaxed)) break;\n");
     bufPushStr(sb, "  }\n}\n\n");
+    bufPushStr(sb, "static inline int sdr_cas_i32(device int* p, int expected, int desired) {\n");
+    bufPushStr(sb, "  device atomic_int* addr = reinterpret_cast<device atomic_int*>(p);\n");
+    bufPushStr(sb, "  int old = expected;\n");
+    bufPushStr(sb, "  while (!atomic_compare_exchange_weak_explicit(addr, &old, desired, memory_order_relaxed, memory_order_relaxed) && old == expected) {}\n");
+    bufPushStr(sb, "  return old;\n}\n");
     bufPushStr(sb, "kernel void k_main(\n");
     let nb = vecLen(ir.bufTys);
     let i = cellNew(0);
@@ -497,7 +535,7 @@ pub verified def emitMslKernel(ir: KernelIR): String = {
 
     match ir.launchMode {
         LaunchElements -> bufPushStr(sb, "  if (int(sdr_tid) >= dims[0]) return;\n"),
-        LaunchBlocks(_) -> bufPushStr(sb, "  if (int(sdr_bid) >= dims[0] || int(sdr_bidy) >= dims[2]) return;\n"),
+        LaunchBlocks(_) -> (),
     };
 
     let ns = vecLen(ir.sharedDecls);
@@ -529,7 +567,7 @@ pub verified def emitMslKernel(ir: KernelIR): String = {
         cellSet(k, cellGet(k) + 1)
     };
 
-    emitMslStmts(sb, ir.body, ir.tileDecls, 1);
+    emitMslStmts(sb, atomics, ir.body, ir.tileDecls, 1);
     bufPushStr(sb, "}\n");
     bufToString(sb)
 }

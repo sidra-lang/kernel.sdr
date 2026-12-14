@@ -7,6 +7,7 @@
 // - Implicit active builder stack so eDSL calls need no explicit `b` plumbing
 
 use std.generic
+use std.result.{Result, Ok, Err}
 use std.option.{Option, Some, None}
 use std.vec.{Vec, vecNew, vecPush, vecClear, vecLen, vecGet, vecSet}
 use std.buf.{StringBuf, bufNew, bufPushStr, bufToString}
@@ -40,6 +41,8 @@ pub data UnaryOp : Eq {
     OpI2F,
     OpF2I,
     OpNot,
+    OpF32ToBits,
+    OpBitsToF32,
 }
 
 pub data BinOp : Eq {
@@ -90,6 +93,9 @@ pub data RVal {
     RvUnary(UnaryOp, Int),
     RvBinary(BinOp, Int, Int),
     RvSelect(Int, Int, Int),
+    RvAtomicLoad(Int, ScalarTy, Int),
+    RvAtomicFetchI(AtomicOp, Int, Int, Int),
+    RvAtomicCasI(Int, Int, Int, Int),
     RvLoadLocal(Int),
     RvLoadBuf(Int, ScalarTy, Int),
     RvLoadShared(Int, ScalarTy, Int),
@@ -106,6 +112,8 @@ pub data Stmt {
     SFor(Int, Int, Int, Int, Vec Stmt),
     SWhile(Vec Stmt, Int, Vec Stmt),
     SBarrier,
+    SStorageBarrier,
+    SAtomicStore(Int, ScalarTy, Int, Int),
     STileFill(Int, Int),
     STileLoad(Int, Int, ScalarTy, Int, Int, Int, Int, Int, Int),
     STileStore(Int, Int, ScalarTy, Int, Int, Int, Int, Int),
@@ -243,8 +251,14 @@ pub verified def builderPopBlock(b: KBuilder): Vec Stmt = {
     top
 }
 
-pub verified def emitStmt(b: KBuilder, st: Stmt): Void =
+pub verified def emitStmt(b: KBuilder, st: Stmt): Void = {
+    match st {
+        SBarrier -> b.hasBarrier <- true,
+        SStorageBarrier -> b.hasBarrier <- true,
+        _ -> (),
+    };
     vecPush(builderCurrentBlock(b), st)
+}
 
 pub verified def emitLet(b: KBuilder, ty: ScalarTy, rv: RVal): Int = {
     let id = cellGet(b.nextId);
@@ -332,6 +346,8 @@ verified def unaryCode(op: UnaryOp): String
     OpI2F -> "i2f",
     OpF2I -> "f2i",
     OpNot -> "not",
+    OpF32ToBits -> "f32bits",
+    OpBitsToF32 -> "bitsf32",
 }
 
 verified def binCode(op: BinOp): String
@@ -397,6 +413,12 @@ verified def sigRVal(sb: StringBuf, rv: RVal): Void = match rv {
         bufPushStr(sb, ","); bufPushStr(sb, intToStr(t));
         bufPushStr(sb, ","); bufPushStr(sb, intToStr(e)); bufPushStr(sb, ")")
     },
+    RvAtomicLoad(slot, ty, idx) ->
+        bufPushStr(sb, "aload" + tyCode(ty) + "[" + intToStr(slot) + "," + intToStr(idx) + "]"),
+    RvAtomicFetchI(op, slot, idx, v) ->
+        bufPushStr(sb, "fetch" + atomCode(op) + "[" + intToStr(slot) + "," + intToStr(idx) + "]=" + intToStr(v)),
+    RvAtomicCasI(slot, idx, expected, desired) ->
+        bufPushStr(sb, "cas[" + intToStr(slot) + "," + intToStr(idx) + "](" + intToStr(expected) + "," + intToStr(desired) + ")"),
     RvLoadLocal(v) -> { bufPushStr(sb, "ll"); bufPushStr(sb, intToStr(v)) },
     RvLoadBuf(slot, ty, idx) -> {
         bufPushStr(sb, "lb"); bufPushStr(sb, tyCode(ty));
@@ -466,6 +488,9 @@ verified def sigStmts(sb: StringBuf, stmts: Vec Stmt): Void = {
                     bufPushStr(sb, "){"); sigStmts(sb, body); bufPushStr(sb, "}")
                 },
                 SBarrier -> bufPushStr(sb, "BAR;"),
+                SStorageBarrier -> bufPushStr(sb, "DBAR;"),
+                SAtomicStore(slot, ty, idx, v) ->
+                    bufPushStr(sb, "astore" + tyCode(ty) + "[" + intToStr(slot) + "," + intToStr(idx) + "]=" + intToStr(v) + ";"),
                 STileFill(t, v) -> {
                     bufPushStr(sb, "TF("); bufPushStr(sb, intToStr(t));
                     bufPushStr(sb, ","); bufPushStr(sb, intToStr(v)); bufPushStr(sb, ");")
@@ -538,7 +563,7 @@ pub verified def builderFinish(b: KBuilder): KernelIR = {
         None -> vecNew(),
     };
     let sb = bufNew();
-    bufPushStr(sb, "v3|");
+    bufPushStr(sb, "v4|");
     bufPushStr(sb, match b.launchMode {
         LaunchElements -> "M:E|",
         LaunchBlocks(bs) -> "M:B" + intToStr(bs) + "|",
@@ -610,6 +635,9 @@ def markWrittenStmts(written: Vec Bool, stmts: Vec Stmt): Void = {
             Some(st) -> match st {
                 SStoreBuf(slot, _, _, _) -> vecSet(written, slot, true),
                 SAtomic(_, slot, _, _, _) -> vecSet(written, slot, true),
+                SAtomicStore(slot, _, _, _) -> vecSet(written, slot, true),
+                SLet(_, _, RvAtomicFetchI(_, slot, _, _)) -> vecSet(written, slot, true),
+                SLet(_, _, RvAtomicCasI(slot, _, _, _)) -> vecSet(written, slot, true),
                 STileStore(_, slot, _, _, _, _, _, _) -> vecSet(written, slot, true),
                 SIf(_, thenB, elseB) -> {
                     markWrittenStmts(written, thenB);
@@ -641,22 +669,32 @@ pub def irWrittenBufSlots(ir: KernelIR): Vec Bool = {
     written
 }
 
-def markAtomicStmts(atomics: Vec Bool, stmts: Vec Stmt): Void = {
-    let n = vecLen(stmts);
+// Validate the actual storage type, including operations in nested blocks. A load
+// marks an atomic binding without making it a write for host synchronization.
+def markAtomicStmts(ir: KernelIR, atomics: Vec Bool, stmts: Vec Stmt, err: Cell (Option String)): Void = {
+    let mark = (slot, ty, op) -> match vecGet(ir.bufTys, slot) {
+        Some(actual) -> if (actual == ty && (ty == TyI32 || ty == TyF32)) vecSet(atomics, slot, true)
+            else err <- Some("invalid atomic " + op + " on buffer " + intToStr(slot) + " (" + tyCode(actual) + ")"),
+        None -> err <- Some("unknown atomic buffer " + intToStr(slot)),
+    };
+    let walk = (body) -> markAtomicStmts(ir, atomics, body, err);
     let i = cell 0;
-    while (@i < n) {
+    while (@i < vecLen(stmts)) {
         match vecGet(stmts, @i) {
             Some(st) -> match st {
-                SAtomic(_, slot, _, _, _) -> vecSet(atomics, slot, true),
-                SIf(_, thenB, elseB) -> {
-                    markAtomicStmts(atomics, thenB);
-                    markAtomicStmts(atomics, elseB)
-                },
-                SFor(_, _, _, _, bodyB) -> markAtomicStmts(atomics, bodyB),
-                SWhile(condB, _, bodyB) -> {
-                    markAtomicStmts(atomics, condB);
-                    markAtomicStmts(atomics, bodyB)
-                },
+                SAtomic(op, slot, ty, _, _) ->
+                    if (ty == TyI32 || (ty == TyF32 && op == AtomAdd)) mark(slot, ty, atomCode(op))
+                    else err <- Some("unsupported atomic " + atomCode(op) + " for " + tyCode(ty)),
+                SAtomicStore(slot, ty, _, _) -> mark(slot, ty, "store"),
+                SLet(_, ty, RvAtomicLoad(slot, storage, _)) ->
+                    if (ty == storage) mark(slot, ty, "load") else err <- Some("invalid atomic load type"),
+                SLet(_, ty, RvAtomicFetchI(op, slot, _, _)) ->
+                    if (ty == TyI32) mark(slot, TyI32, atomCode(op)) else err <- Some("invalid atomic fetch type"),
+                SLet(_, ty, RvAtomicCasI(slot, _, _, _)) ->
+                    if (ty == TyI32) mark(slot, TyI32, "cas") else err <- Some("invalid atomic CAS type"),
+                SIf(_, tb, eb) -> { walk(tb); walk(eb) },
+                SFor(_, _, _, _, body) -> walk(body),
+                SWhile(cs, _, body) -> { walk(cs); walk(body) },
                 _ -> (),
             },
             None -> (),
@@ -665,15 +703,32 @@ def markAtomicStmts(atomics: Vec Bool, stmts: Vec Stmt): Void = {
     }
 }
 
-// Compute which buffer slots are targeted by any `SAtomic` statement in `ir`.
-pub def irAtomicBufSlots(ir: KernelIR): Vec Bool = {
-    let nb = vecLen(ir.bufTys);
+pub def checkedAtomicSlots(ir: KernelIR): Result (Vec Bool) String = {
     let atomics: Vec Bool = vecNew();
-    let i = cell 0;
-    while (@i < nb) {
-        vecPush(atomics, false);
-        i <- @i + 1
+    while (vecLen(atomics) < vecLen(ir.bufTys)) { vecPush(atomics, false) };
+    let err: Cell (Option String) = cell None;
+    match ir.launchMode {
+        LaunchBlocks(bs) -> if (bs <= 0) err <- Some("block size must be positive") else (),
+        LaunchElements -> if (ir.hasBarrier || vecLen(ir.sharedDecls) > 0) err <- Some("shared memory and barriers require LaunchBlocks") else (),
     };
-    markAtomicStmts(atomics, ir.body);
-    atomics
+    let j = cell 0;
+    while (@j < vecLen(ir.sharedDecls)) {
+        match vecGet(ir.sharedDecls, @j) {
+            Some(d) -> if (d.len <= 0) err <- Some("shared memory length must be positive") else (),
+            None -> (),
+        };
+        j <- @j + 1
+    };
+    markAtomicStmts(ir, atomics, ir.body, err);
+    match @err { Some(msg) -> Err(msg), None -> Ok(atomics) }
+}
+
+pub def irAtomicBufSlots(ir: KernelIR): Vec Bool = match checkedAtomicSlots(ir) {
+    Ok(flags) -> flags,
+    Err(msg) -> panic("[kernel.ir] " + msg),
+}
+
+pub def slotFlag(flags: Vec Bool, slot: Int): Bool = match vecGet(flags, slot) {
+    Some(flag) -> flag,
+    None -> false,
 }

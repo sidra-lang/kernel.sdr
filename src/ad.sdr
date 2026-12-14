@@ -20,7 +20,7 @@ use kernel.ir.{
     ScalarTy, TyF32, TyI32, TyBool, TyF16, TyBF16,
     UnaryOp, OpNeg, OpAbs, OpSqrt, OpRsqrt, OpExp, OpLog, OpSin, OpCos, OpTanh, OpFloor, OpCeil, OpI2F, OpF2I, OpNot,
     BinOp, OpAdd, OpSub, OpMul, OpDiv, OpLt, OpLe, OpGt, OpGe, OpMin, OpMax, OpAtan2,
-    AtomicOp, AtomAdd,
+    AtomicOp, AtomAdd, RvAtomicLoad, RvAtomicFetchI, RvAtomicCasI, SStorageBarrier, SAtomicStore,
     RVal, RvScalarF32, RvLitI32, RvUnary, RvBinary, RvSelect, RvLoadLocal, RvLoadBuf,
     RvLoadShared, RvWarpReduceSum, RvWarpReduceMax,
     Stmt, SLet, SAlloca, SStoreLocal, SStoreBuf, SStoreShared, SAtomic, SIf, SFor, SWhile, SBarrier,
@@ -81,6 +81,8 @@ verified def checkStmtsDiff(stmts: Vec Stmt, readSlots: Vec Int, storeSlots: Vec
             Some(st) -> match st {
                 SWhile(_, _, _) ->
                     cellSet(err, Some("whileLoop is not supported by reverse-mode AD")),
+                SStorageBarrier -> err <- Some("storageBarrier is not supported by reverse-mode AD"),
+                SAtomicStore(_, _, _, _) -> err <- Some("atomicStore is not supported by reverse-mode AD"),
                 SBarrier ->
                     cellSet(err, Some("barrier() is not supported by reverse-mode AD")),
                 STileFill(_, _) -> cellSet(err, Some("tile ops are not yet supported by reverse-mode AD")),
@@ -107,6 +109,9 @@ verified def checkStmtsDiff(stmts: Vec Stmt, readSlots: Vec Int, storeSlots: Vec
                 SFor(_, _, _, _, body) ->
                     cellSet(err, checkStmtsDiff(body, readSlots, storeSlots)),
                 SLet(_, ty, rv) -> match rv {
+                    RvAtomicLoad(_, _, _) -> err <- Some("atomicLoad cannot be replayed by reverse-mode AD"),
+                    RvAtomicFetchI(_, _, _, _) -> err <- Some("atomic fetch cannot be replayed by reverse-mode AD"),
+                    RvAtomicCasI(_, _, _, _) -> err <- Some("atomic CAS cannot be replayed by reverse-mode AD"),
                     RvLoadBuf(slot, bty, _) ->
                         if (isFloatStorageTy(bty)) pushUniqueInt(readSlots, slot) else (),
                     RvLoadShared(_, _, _) ->

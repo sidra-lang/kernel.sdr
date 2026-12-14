@@ -9,7 +9,8 @@ use kernel.ir.{
     UnaryOp, OpNeg, OpAbs, OpSqrt, OpRsqrt, OpExp, OpLog, OpSin, OpCos, OpTanh, OpFloor, OpCeil, OpI2F, OpF2I, OpNot,
     BinOp, OpAdd, OpSub, OpMul, OpDiv, OpMod, OpLt, OpLe, OpGt, OpGe, OpEq, OpNe, OpAnd, OpOr, OpMin, OpMax, OpAtan2,
     OpBitAnd, OpBitOr, OpBitXor, OpShl, OpShr,
-    AtomicOp, AtomAdd, AtomOr,
+    AtomicOp, AtomAdd, AtomMin, AtomMax, AtomOr, OpF32ToBits, OpBitsToF32,
+    RvAtomicLoad, RvAtomicFetchI, RvAtomicCasI, SAtomicStore, SStorageBarrier,
     RVal, RvScalarF32, RvScalarI32, RvLitI32, RvLitBool,
     RvThreadId, RvBlockId, RvBlockIdY, RvLocalId, RvGridDim, RvGridDimY, RvBlockDim,
     RvWarpReduceSum, RvWarpReduceMax,
@@ -60,6 +61,9 @@ pub verified def localId(): ExprI  = { let b = activeBuilder(); ExprI { id: emit
 pub verified def gridDim(): ExprI  = { let b = activeBuilder(); ExprI { id: emitLet(b, TyI32, RvGridDim) } }
 pub verified def gridDimY(): ExprI = { let b = activeBuilder(); ExprI { id: emitLet(b, TyI32, RvGridDimY) } }
 pub verified def blockDim(): ExprI = { let b = activeBuilder(); ExprI { id: emitLet(b, TyI32, RvBlockDim) } }
+
+pub def globalId(): ExprI = threadId()
+pub def groupId(): ExprI = blockId()
 
 // Warp / SIMDgroup hardware reductions (32-lane sum / max, broadcast to all lanes in the warp!)
 pub verified def warpReduceSum(x: ExprF): ExprF = {
@@ -141,6 +145,14 @@ pub verified def modI(a: ExprI, c: ExprI): ExprI = binI(OpMod, a, c)
 pub verified def bitAnd(a: ExprI, c: ExprI): ExprI = binI(OpBitAnd, a, c)
 pub verified def bitOr(a: ExprI, c: ExprI): ExprI = binI(OpBitOr, a, c)
 pub verified def bitXor(a: ExprI, c: ExprI): ExprI = binI(OpBitXor, a, c)
+/// Shift counts use the low five bits. Right shift is arithmetic.
+pub def shl(a: ExprI, c: ExprI): ExprI = shlI(a, c)
+pub def shr(a: ExprI, c: ExprI): ExprI = shrI(a, c)
+
+/// Reinterpret the same 32 bits without numeric conversion.
+pub def f32ToBits(v: ExprF): ExprI = ExprI { id: emitLet(activeBuilder(), TyI32, RvUnary(OpF32ToBits, v.id)) }
+pub def bitsToF32(v: ExprI): ExprF = ExprF { id: emitLet(activeBuilder(), TyF32, RvUnary(OpBitsToF32, v.id)) }
+
 pub verified def shlI(a: ExprI, c: ExprI): ExprI = binI(OpShl, a, c)
 pub verified def shrI(a: ExprI, c: ExprI): ExprI = binI(OpShr, a, c)
 
@@ -372,11 +384,14 @@ pub verified def sharedReadI(sh: SharedI, idx: ExprI): ExprI =
 pub verified def sharedWriteI(sh: SharedI, idx: ExprI, val: ExprI): Void =
     emitStmt(activeBuilder(), SStoreShared(sh.slot, TyI32, idx.id, val.id))
 
-pub verified def barrier(): Void = {
-    let b = activeBuilder();
-    cellSet(b.hasBarrier, true);
-    emitStmt(b, SBarrier)
-}
+pub def sharedMemF(len: Int): SharedF = sharedNewF(len)
+pub def sharedMemI(len: Int): SharedI = sharedNewI(len)
+
+/// All lanes in the block must reach each barrier in uniform control flow.
+pub def workgroupBarrier(): Void = barrier()
+pub def storageBarrier(): Void = emitStmt(activeBuilder(), SStorageBarrier)
+
+pub verified def barrier(): Void = emitStmt(activeBuilder(), SBarrier)
 
 // ============================================================================
 // Structured Control Flow Combinators
@@ -462,3 +477,28 @@ pub verified def bufReadBF16(slot: Int, idx: ExprI): ExprF =
 
 pub verified def bufWriteBF16(slot: Int, idx: ExprI, val: ExprF): Void =
     emitStmt(activeBuilder(), SStoreBuf(slot, TyBF16, idx.id, val.id))
+
+pub def bufAtomicLoadF(slot: Int, i: ExprI): ExprF =
+    ExprF { id: emitLet(activeBuilder(), TyF32, RvAtomicLoad(slot, TyF32, i.id)) }
+pub def bufAtomicStoreF(slot: Int, i: ExprI, v: ExprF): Void =
+    emitStmt(activeBuilder(), SAtomicStore(slot, TyF32, i.id, v.id))
+pub def bufAtomicLoadI(slot: Int, i: ExprI): ExprI =
+    ExprI { id: emitLet(activeBuilder(), TyI32, RvAtomicLoad(slot, TyI32, i.id)) }
+pub def bufAtomicStoreI(slot: Int, i: ExprI, v: ExprI): Void =
+    emitStmt(activeBuilder(), SAtomicStore(slot, TyI32, i.id, v.id))
+pub def bufAtomicMinI(slot: Int, i: ExprI, v: ExprI): Void =
+    emitStmt(activeBuilder(), SAtomic(AtomMin, slot, TyI32, i.id, v.id))
+pub def bufAtomicMaxI(slot: Int, i: ExprI, v: ExprI): Void =
+    emitStmt(activeBuilder(), SAtomic(AtomMax, slot, TyI32, i.id, v.id))
+pub def bufAtomicFetchAddI(slot: Int, i: ExprI, v: ExprI): ExprI =
+    ExprI { id: emitLet(activeBuilder(), TyI32, RvAtomicFetchI(AtomAdd, slot, i.id, v.id)) }
+pub def bufAtomicFetchMinI(slot: Int, i: ExprI, v: ExprI): ExprI =
+    ExprI { id: emitLet(activeBuilder(), TyI32, RvAtomicFetchI(AtomMin, slot, i.id, v.id)) }
+pub def bufAtomicFetchMaxI(slot: Int, i: ExprI, v: ExprI): ExprI =
+    ExprI { id: emitLet(activeBuilder(), TyI32, RvAtomicFetchI(AtomMax, slot, i.id, v.id)) }
+pub def bufAtomicFetchOrI(slot: Int, i: ExprI, v: ExprI): ExprI =
+    ExprI { id: emitLet(activeBuilder(), TyI32, RvAtomicFetchI(AtomOr, slot, i.id, v.id)) }
+
+/// Return the observed old value. Replace only if it equals expected.
+pub def bufAtomicCasI(slot: Int, i: ExprI, expected: ExprI, desired: ExprI): ExprI =
+    ExprI { id: emitLet(activeBuilder(), TyI32, RvAtomicCasI(slot, i.id, expected.id, desired.id)) }

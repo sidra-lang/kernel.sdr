@@ -11,6 +11,8 @@ use kernel.ir.{
     UnaryOp, OpNeg, OpAbs, OpSqrt, OpRsqrt, OpExp, OpLog, OpSin, OpCos, OpTanh, OpFloor, OpCeil, OpI2F, OpF2I, OpNot,
     BinOp, OpAdd, OpSub, OpMul, OpDiv, OpMod, OpLt, OpLe, OpGt, OpGe, OpEq, OpNe, OpAnd, OpOr, OpMin, OpMax, OpAtan2,
     OpBitAnd, OpBitOr, OpBitXor, OpShl, OpShr,
+    OpF32ToBits, OpBitsToF32, RvAtomicLoad, RvAtomicFetchI, RvAtomicCasI,
+    irAtomicBufSlots, SStorageBarrier, SAtomicStore, slotFlag,
     AtomicOp, AtomAdd, AtomMin, AtomMax, AtomOr,
     RVal, RvScalarF32, RvScalarI32, RvLitI32, RvLitBool,
     RvThreadId, RvBlockId, RvBlockIdY, RvLocalId, RvGridDim, RvGridDimY, RvBlockDim,
@@ -38,7 +40,21 @@ verified def pushIndent(sb: StringBuf, depth: Int): Void = {
     }
 }
 
-verified def emitCudaRVal(sb: StringBuf, rv: RVal): Void = match rv {
+def cudaFetch(op: AtomicOp, ptr: String, v: String): String = {
+    let name = match op {
+        AtomAdd -> "atomicAdd", AtomOr -> "atomicOr", AtomMin -> "atomicMin", AtomMax -> "atomicMax",
+    };
+    name + "(" + ptr + ", " + v + ")"
+}
+
+def cudaLoad(ty: ScalarTy, ptr: String): String =
+    if (ty == TyF32) "__int_as_float(atomicCAS((int*)" + ptr + ", 0, 0))"
+    else "atomicCAS(" + ptr + ", 0, 0)"
+
+def cudaStore(ty: ScalarTy, ptr: String, v: String): String =
+    "atomicExch(" + ptr + ", " + v + ")"
+
+verified def emitCudaRVal(sb: StringBuf, atomics: Vec Bool, rv: RVal): Void = match rv {
     RvScalarF32(s) -> { bufPushStr(sb, "__uint_as_float(sc["); bufPushStr(sb, intToStr(s)); bufPushStr(sb, "])") },
     RvScalarI32(s) -> { bufPushStr(sb, "(int)(sc["); bufPushStr(sb, intToStr(s)); bufPushStr(sb, "])") },
     RvLitI32(v) -> bufPushStr(sb, intToStr(v)),
@@ -68,6 +84,8 @@ verified def emitCudaRVal(sb: StringBuf, rv: RVal): Void = match rv {
             OpCeil -> { bufPushStr(sb, "ceilf("); bufPushStr(sb, va); bufPushStr(sb, ")") },
             OpI2F -> { bufPushStr(sb, "(float)("); bufPushStr(sb, va); bufPushStr(sb, ")") },
             OpF2I -> { bufPushStr(sb, "(int)("); bufPushStr(sb, va); bufPushStr(sb, ")") },
+            OpF32ToBits -> bufPushStr(sb, "__float_as_int(" + va + ")"),
+            OpBitsToF32 -> bufPushStr(sb, "__int_as_float(" + va + ")"),
             OpNot -> { bufPushStr(sb, "(!"); bufPushStr(sb, va); bufPushStr(sb, ")") },
         }
     },
@@ -77,6 +95,8 @@ verified def emitCudaRVal(sb: StringBuf, rv: RVal): Void = match rv {
         match op {
             OpMin -> { bufPushStr(sb, "(("); bufPushStr(sb, va); bufPushStr(sb, " < "); bufPushStr(sb, vb); bufPushStr(sb, ") ? "); bufPushStr(sb, va); bufPushStr(sb, " : "); bufPushStr(sb, vb); bufPushStr(sb, ")") },
             OpMax -> { bufPushStr(sb, "(("); bufPushStr(sb, va); bufPushStr(sb, " > "); bufPushStr(sb, vb); bufPushStr(sb, ") ? "); bufPushStr(sb, va); bufPushStr(sb, " : "); bufPushStr(sb, vb); bufPushStr(sb, ")") },
+            OpShl -> bufPushStr(sb, "((int)((unsigned int)" + va + " << (" + vb + " & 31)))"),
+            OpShr -> bufPushStr(sb, "(" + va + " >> (" + vb + " & 31))"),
             OpAtan2 -> { bufPushStr(sb, "atan2f("); bufPushStr(sb, va); bufPushStr(sb, ", "); bufPushStr(sb, vb); bufPushStr(sb, ")") },
             _ -> {
                 let sym = match op {
@@ -96,8 +116,6 @@ verified def emitCudaRVal(sb: StringBuf, rv: RVal): Void = match rv {
                     OpBitAnd -> " & ",
                     OpBitOr -> " | ",
                     OpBitXor -> " ^ ",
-                    OpShl -> " << ",
-                    OpShr -> " >> ",
                     _ -> " + ",
                 };
                 bufPushStr(sb, "("); bufPushStr(sb, va); bufPushStr(sb, sym); bufPushStr(sb, vb); bufPushStr(sb, ")")
@@ -110,7 +128,16 @@ verified def emitCudaRVal(sb: StringBuf, rv: RVal): Void = match rv {
         bufPushStr(sb, " : v"); bufPushStr(sb, intToStr(e)); bufPushStr(sb, ")")
     },
     RvLoadLocal(vid) -> { bufPushStr(sb, "l"); bufPushStr(sb, intToStr(vid)) },
-    RvLoadBuf(slot, ty, idx) -> match ty {
+    RvAtomicFetchI(op, slot, idx, v) ->
+        bufPushStr(sb, cudaFetch(op, "&b" + intToStr(slot) + "[v" + intToStr(idx) + "]", "v" + intToStr(v))),
+    RvAtomicCasI(slot, idx, expected, desired) ->
+        bufPushStr(sb, "atomicCAS(&b" + intToStr(slot) + "[v" + intToStr(idx) + "]"
+            + ", v" + intToStr(expected) + ", v" + intToStr(desired) + ")"),
+    RvAtomicLoad(slot, ty, idx) ->
+        bufPushStr(sb, cudaLoad(ty, "&b" + intToStr(slot) + "[v" + intToStr(idx) + "]")),
+    RvLoadBuf(slot, ty, idx) -> if (slotFlag(atomics, slot)) {
+        bufPushStr(sb, cudaLoad(ty, "&b" + intToStr(slot) + "[v" + intToStr(idx) + "]"))
+    } else match ty {
         TyF16 -> {
             bufPushStr(sb, "sdr_f16_to_f32(b"); bufPushStr(sb, intToStr(slot));
             bufPushStr(sb, "[v"); bufPushStr(sb, intToStr(idx)); bufPushStr(sb, "])")
@@ -145,7 +172,7 @@ verified def cudaTileBinExpr(op: BinOp, a: String, b: String): String = match op
     _ -> "(" + a + " + " + b + ")",
 }
 
-verified def emitCudaStmts(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, depth: Int): Void = {
+verified def emitCudaStmts(sb: StringBuf, atomics: Vec Bool, stmts: Vec Stmt, tiles: Vec TileDecl, depth: Int): Void = {
     let n = vecLen(stmts);
     let i = cellNew(0);
     while (cellGet(i) < n) {
@@ -154,7 +181,7 @@ verified def emitCudaStmts(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, 
                 SLet(id, ty, rv) -> {
                     pushIndent(sb, depth);
                     bufPushStr(sb, cudaTy(ty)); bufPushStr(sb, " v"); bufPushStr(sb, intToStr(id));
-                    bufPushStr(sb, " = "); emitCudaRVal(sb, rv); bufPushStr(sb, ";\n")
+                    bufPushStr(sb, " = "); emitCudaRVal(sb, atomics, rv); bufPushStr(sb, ";\n")
                 },
                 SAlloca(vid, ty, initId) -> {
                     pushIndent(sb, depth);
@@ -166,7 +193,14 @@ verified def emitCudaStmts(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, 
                     bufPushStr(sb, "l"); bufPushStr(sb, intToStr(vid));
                     bufPushStr(sb, " = v"); bufPushStr(sb, intToStr(valId)); bufPushStr(sb, ";\n")
                 },
-                SStoreBuf(slot, ty, idx, valId) -> {
+                SAtomicStore(slot, ty, idx, valId) -> {
+                    pushIndent(sb, depth);
+                    bufPushStr(sb, cudaStore(ty, "&b" + intToStr(slot) + "[v" + intToStr(idx) + "]", "v" + intToStr(valId)) + ";\n")
+                },
+                SStoreBuf(slot, ty, idx, valId) -> if (slotFlag(atomics, slot)) {
+                    pushIndent(sb, depth);
+                    bufPushStr(sb, cudaStore(ty, "&b" + intToStr(slot) + "[v" + intToStr(idx) + "]", "v" + intToStr(valId)) + ";\n")
+                } else {
                     pushIndent(sb, depth);
                     bufPushStr(sb, "b"); bufPushStr(sb, intToStr(slot));
                     bufPushStr(sb, "[v"); bufPushStr(sb, intToStr(idx));
@@ -183,28 +217,24 @@ verified def emitCudaStmts(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, 
                     bufPushStr(sb, "] = v"); bufPushStr(sb, intToStr(valId)); bufPushStr(sb, ";\n")
                 },
                 SAtomic(op, slot, ty, idx, valId) -> {
+                    let ptr = "&b" + intToStr(slot) + "[v" + intToStr(idx) + "]";
+                    let v = "v" + intToStr(valId);
                     pushIndent(sb, depth);
-                    match (op, ty) {
-                        (AtomOr, TyI32) -> {
-                            bufPushStr(sb, "atomicOr(&b"); bufPushStr(sb, intToStr(slot));
-                            bufPushStr(sb, "[v"); bufPushStr(sb, intToStr(idx));
-                            bufPushStr(sb, "], v"); bufPushStr(sb, intToStr(valId)); bufPushStr(sb, ");\n")
-                        },
-                        _ -> {
-                            bufPushStr(sb, "atomicAdd(&b"); bufPushStr(sb, intToStr(slot));
-                            bufPushStr(sb, "[v"); bufPushStr(sb, intToStr(idx));
-                            bufPushStr(sb, "], v"); bufPushStr(sb, intToStr(valId)); bufPushStr(sb, ");\n")
-                        },
-                    }
+                    let call = match (op, ty) {
+                        (_, TyI32) -> cudaFetch(op, ptr, v),
+                        (AtomAdd, TyF32) -> "atomicAdd(" + ptr + ", " + v + ")",
+                        _ -> panic("unsupported CUDA atomic"),
+                    };
+                    bufPushStr(sb, call + ";\n")
                 },
                 SIf(c, tb, eb) -> {
                     pushIndent(sb, depth);
                     bufPushStr(sb, "if (v"); bufPushStr(sb, intToStr(c)); bufPushStr(sb, ") {\n");
-                    emitCudaStmts(sb, tb, tiles, depth + 1);
+                    emitCudaStmts(sb, atomics, tb, tiles, depth + 1);
                     if (vecLen(eb) > 0) {
                         pushIndent(sb, depth);
                         bufPushStr(sb, "} else {\n");
-                        emitCudaStmts(sb, eb, tiles, depth + 1);
+                        emitCudaStmts(sb, atomics, eb, tiles, depth + 1);
                         pushIndent(sb, depth);
                         bufPushStr(sb, "}\n")
                     } else {
@@ -221,19 +251,23 @@ verified def emitCudaStmts(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, 
                     bufPushStr(sb, "; l"); bufPushStr(sb, intToStr(iv));
                     bufPushStr(sb, " += v"); bufPushStr(sb, intToStr(step));
                     bufPushStr(sb, ") {\n");
-                    emitCudaStmts(sb, body, tiles, depth + 1);
+                    emitCudaStmts(sb, atomics, body, tiles, depth + 1);
                     pushIndent(sb, depth);
                     bufPushStr(sb, "}\n")
                 },
                 SWhile(cs, cv, body) -> {
                     pushIndent(sb, depth);
                     bufPushStr(sb, "while (true) {\n");
-                    emitCudaStmts(sb, cs, tiles, depth + 1);
+                    emitCudaStmts(sb, atomics, cs, tiles, depth + 1);
                     pushIndent(sb, depth + 1);
                     bufPushStr(sb, "if (!v"); bufPushStr(sb, intToStr(cv)); bufPushStr(sb, ") break;\n");
-                    emitCudaStmts(sb, body, tiles, depth + 1);
+                    emitCudaStmts(sb, atomics, body, tiles, depth + 1);
                     pushIndent(sb, depth);
                     bufPushStr(sb, "}\n")
+                },
+                SStorageBarrier -> {
+                    pushIndent(sb, depth);
+                    bufPushStr(sb, "__syncthreads();\n")
                 },
                 SBarrier -> {
                     pushIndent(sb, depth);
@@ -260,10 +294,11 @@ verified def emitCudaStmts(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, 
                     pushIndent(sb, depth + 1);
                     bufPushStr(sb, "int _gr = v"); bufPushStr(sb, intToStr(ro));
                     bufPushStr(sb, " + _r; int _gc = v"); bufPushStr(sb, intToStr(co)); bufPushStr(sb, " + _c;\n");
-                    let rawLoad = match bty {
+                    let target = "b" + intToStr(slot) + "[_gr * v" + intToStr(st) + " + _gc]";
+                    let rawLoad = if (slotFlag(atomics, slot)) cudaLoad(bty, "&" + target) else match bty {
                         TyF16 -> "sdr_f16_to_f32(b" + intToStr(slot) + "[_gr * v" + intToStr(st) + " + _gc])",
                         TyBF16 -> "sdr_bf16_to_f32(b" + intToStr(slot) + "[_gr * v" + intToStr(st) + " + _gc])",
-                        _ -> "b" + intToStr(slot) + "[_gr * v" + intToStr(st) + " + _gc]",
+                        _ -> target,
                     };
                     let valExpr = "((_gr >= 0 && _gr < v" + intToStr(vr) + " && _gc >= 0 && _gc < v" + intToStr(vc) + ") ? " + rawLoad + " : v" + intToStr(pv) + ")";
                     pushIndent(sb, depth + 1);
@@ -294,9 +329,10 @@ verified def emitCudaStmts(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, 
                         TyBF16 -> "sdr_f32_to_bf16(" + srcF + ")",
                         _ -> srcF,
                     };
-                    bufPushStr(sb, "b"); bufPushStr(sb, intToStr(slot));
-                    bufPushStr(sb, "[_gr * v"); bufPushStr(sb, intToStr(st)); bufPushStr(sb, " + _gc] = ");
-                    bufPushStr(sb, storeExpr); bufPushStr(sb, ";\n");
+                    let target = "b" + intToStr(slot) + "[_gr * v" + intToStr(st) + " + _gc]";
+                    let store = if (slotFlag(atomics, slot)) cudaStore(bty, "&" + target, storeExpr)
+                        else target + " = " + storeExpr;
+                    bufPushStr(sb, store + ";\n");
                     pushIndent(sb, depth);
                     bufPushStr(sb, "}\n");
                     pushIndent(sb, depth);
@@ -457,6 +493,7 @@ verified def emitCudaStmts(sb: StringBuf, stmts: Vec Stmt, tiles: Vec TileDecl, 
 }
 
 pub verified def emitCudaKernel(ir: KernelIR): String = {
+    let atomics = irAtomicBufSlots(ir);
     let sb = bufNew();
     if (ir.hasTiles) bufPushStr(sb, "#include <mma.h>\n") else ();
     bufPushStr(sb, "static __device__ inline float sdr_bf16_to_f32(unsigned short h) { return __uint_as_float(((unsigned int)h) << 16); }\n");
@@ -497,7 +534,7 @@ pub verified def emitCudaKernel(ir: KernelIR): String = {
 
     match ir.launchMode {
         LaunchElements -> bufPushStr(sb, "  if (sdr_tid >= grid_x) return;\n"),
-        LaunchBlocks(_) -> bufPushStr(sb, "  if (sdr_bid >= grid_x || sdr_bidy >= grid_y) return;\n"),
+        LaunchBlocks(_) -> (),
     };
 
     let ns = vecLen(ir.sharedDecls);
@@ -529,7 +566,7 @@ pub verified def emitCudaKernel(ir: KernelIR): String = {
         cellSet(k, cellGet(k) + 1)
     };
 
-    emitCudaStmts(sb, ir.body, ir.tileDecls, 1);
+    emitCudaStmts(sb, atomics, ir.body, ir.tileDecls, 1);
     bufPushStr(sb, "}\n");
     bufToString(sb)
 }

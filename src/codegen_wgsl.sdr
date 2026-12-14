@@ -2,6 +2,7 @@
 // Pure Sidra (zero native FFI): compiles identically on `native`, `wasm-gc`, and `js`.
 // Lowers structured SSA `KernelIR` 1:1 into WebGPU `@compute` WGSL shaders.
 
+use std.result.{Result, Ok, Err}
 use std.option.{Option, Some, None}
 use std.vec.{Vec, vecLen, vecGet}
 use std.bytes.{Bytes, bytesNew, bytesPushStr, bytesToString}
@@ -12,6 +13,8 @@ use kernel.ir.{
     UnaryOp, OpNeg, OpAbs, OpSqrt, OpRsqrt, OpExp, OpLog, OpSin, OpCos, OpTanh, OpFloor, OpCeil, OpI2F, OpF2I, OpNot,
     BinOp, OpAdd, OpSub, OpMul, OpDiv, OpMod, OpLt, OpLe, OpGt, OpGe, OpEq, OpNe, OpAnd, OpOr, OpMin, OpMax, OpAtan2,
     OpBitAnd, OpBitOr, OpBitXor, OpShl, OpShr,
+    OpF32ToBits, OpBitsToF32, RvAtomicLoad, RvAtomicFetchI, RvAtomicCasI,
+    SStorageBarrier, SAtomicStore, checkedAtomicSlots, slotFlag,
     AtomicOp, AtomAdd, AtomMin, AtomMax, AtomOr,
     RVal, RvScalarF32, RvScalarI32, RvLitI32, RvLitBool,
     RvThreadId, RvBlockId, RvBlockIdY, RvLocalId, RvGridDim, RvGridDimY, RvBlockDim,
@@ -38,11 +41,6 @@ verified def pushIndent(sb: Bytes, depth: Int): Void = {
         bytesPushStr(sb, "  ");
         i <- @i + 1
     }
-}
-
-def slotFlag(flags: Vec Bool, slot: Int): Bool = match vecGet(flags, slot) {
-    Some(v) -> v,
-    None -> false,
 }
 
 def usesWarpReduceStmts(stmts: Vec Stmt): Bool = {
@@ -145,10 +143,18 @@ def emitWgslStoreBuf(sb: Bytes, slot: Int, ty: ScalarTy, idxExpr: String, valExp
     }
 }
 
+def wgslFetch(op: AtomicOp, slot: Int, idx: Int, v: Int): String = {
+    let name = match op {
+        AtomAdd -> "atomicAdd", AtomMin -> "atomicMin",
+        AtomMax -> "atomicMax", AtomOr -> "atomicOr",
+    };
+    name + "(&b" + intToStr(slot) + "[u32(v" + intToStr(idx) + ")], v" + intToStr(v) + ")"
+}
+
 def emitWgslRVal(sb: Bytes, rv: RVal, atomics: Vec Bool, writtens: Vec Bool): Void = match rv {
     RvScalarF32(s) -> { bytesPushStr(sb, "bitcast<f32>(sc["); bytesPushStr(sb, intToStr(s)); bytesPushStr(sb, "u])") },
     RvScalarI32(s) -> { bytesPushStr(sb, "bitcast<i32>(sc["); bytesPushStr(sb, intToStr(s)); bytesPushStr(sb, "u])") },
-    RvLitI32(v) -> { bytesPushStr(sb, intToStr(v)); bytesPushStr(sb, "i") },
+    RvLitI32(v) -> if (v == -2147483648) bytesPushStr(sb, "(-2147483647i - 1i)") else { bytesPushStr(sb, intToStr(v)); bytesPushStr(sb, "i") },
     RvLitBool(v) -> bytesPushStr(sb, if (v) "true" else "false"),
     RvThreadId -> bytesPushStr(sb, "i32(sdr_tid)"),
     RvBlockId -> bytesPushStr(sb, "i32(sdr_bid)"),
@@ -175,6 +181,8 @@ def emitWgslRVal(sb: Bytes, rv: RVal, atomics: Vec Bool, writtens: Vec Bool): Vo
             OpCeil -> { bytesPushStr(sb, "ceil("); bytesPushStr(sb, va); bytesPushStr(sb, ")") },
             OpI2F -> { bytesPushStr(sb, "f32("); bytesPushStr(sb, va); bytesPushStr(sb, ")") },
             OpF2I -> { bytesPushStr(sb, "i32("); bytesPushStr(sb, va); bytesPushStr(sb, ")") },
+            OpF32ToBits -> bytesPushStr(sb, "bitcast<i32>(" + va + ")"),
+            OpBitsToF32 -> bytesPushStr(sb, "bitcast<f32>(" + va + ")"),
             OpNot -> { bytesPushStr(sb, "(!"); bytesPushStr(sb, va); bytesPushStr(sb, ")") },
         }
     },
@@ -218,6 +226,11 @@ def emitWgslRVal(sb: Bytes, rv: RVal, atomics: Vec Bool, writtens: Vec Bool): Vo
         bytesPushStr(sb, ", v"); bytesPushStr(sb, intToStr(c)); bytesPushStr(sb, ")")
     },
     RvLoadLocal(vid) -> { bytesPushStr(sb, "l"); bytesPushStr(sb, intToStr(vid)) },
+    RvAtomicLoad(slot, ty, idx) ->
+        bytesPushStr(sb, wgslLoadBufExpr(slot, ty, "v" + intToStr(idx), true, true)),
+    RvAtomicFetchI(op, slot, idx, v) ->
+        bytesPushStr(sb, wgslFetch(op, slot, idx, v)),
+    RvAtomicCasI(_, _, _, _) -> panic("CAS requires statement lowering"),
     RvLoadBuf(slot, ty, idx) ->
         bytesPushStr(sb, wgslLoadBufExpr(slot, ty, "v" + intToStr(idx), slotFlag(atomics, slot), slotFlag(writtens, slot))),
     RvLoadShared(slot, _, idx) -> {
@@ -282,6 +295,17 @@ def emitWgslStmts(sb: Bytes, stmts: Vec Stmt, tiles: Vec TileDecl, atomics: Vec 
                     bytesPushStr(sb, ": "); bytesPushStr(sb, wgslTy(ty));
                     bytesPushStr(sb, " = v"); bytesPushStr(sb, intToStr(id)); bytesPushStr(sb, "_acc;\n")
                 },
+                SLet(id, _, RvAtomicCasI(slot, idx, expected, desired)) -> {
+                    // WGSL only exposes weak CAS. Retry spurious failure, never a real mismatch.
+                    let out = "v" + intToStr(id);
+                    let cmp = "v" + intToStr(expected);
+                    pushIndent(sb, depth);
+                    bytesPushStr(sb, "var " + out + ": i32;\n");
+                    pushIndent(sb, depth);
+                    bytesPushStr(sb, "loop { let r = atomicCompareExchangeWeak(&b" + intToStr(slot)
+                        + "[u32(v" + intToStr(idx) + ")], " + cmp + ", v" + intToStr(desired)
+                        + "); " + out + " = r.old_value; if (r.exchanged || " + out + " != " + cmp + ") { break; } }\n")
+                },
                 SLet(id, ty, rv) -> {
                     pushIndent(sb, depth);
                     bytesPushStr(sb, "let v"); bytesPushStr(sb, intToStr(id));
@@ -299,6 +323,8 @@ def emitWgslStmts(sb: Bytes, stmts: Vec Stmt, tiles: Vec TileDecl, atomics: Vec 
                     bytesPushStr(sb, "l"); bytesPushStr(sb, intToStr(vid));
                     bytesPushStr(sb, " = v"); bytesPushStr(sb, intToStr(valId)); bytesPushStr(sb, ";\n")
                 },
+                SAtomicStore(slot, ty, idx, valId) ->
+                    emitWgslStoreBuf(sb, slot, ty, "v" + intToStr(idx), "v" + intToStr(valId), true, depth),
                 SStoreBuf(slot, ty, idx, valId) ->
                     emitWgslStoreBuf(sb, slot, ty, "v" + intToStr(idx), "v" + intToStr(valId), slotFlag(atomics, slot), depth),
                 SStoreShared(slot, _, idx, valId) -> {
@@ -319,34 +345,8 @@ def emitWgslStmts(sb: Bytes, stmts: Vec Stmt, tiles: Vec TileDecl, atomics: Vec 
                             bytesPushStr(sb, "); let _res = atomicCompareExchangeWeak(&"); bytesPushStr(sb, bName);
                             bytesPushStr(sb, "[_ai], _old, _nxt); if (_res.exchanged) { break; } _old = _res.old_value; } }\n")
                         },
-                        (AtomAdd, TyI32) -> {
-                            bytesPushStr(sb, "atomicAdd(&"); bytesPushStr(sb, bName);
-                            bytesPushStr(sb, "[u32(v"); bytesPushStr(sb, intToStr(idx));
-                            bytesPushStr(sb, ")], v"); bytesPushStr(sb, intToStr(valId)); bytesPushStr(sb, ");\n")
-                        },
-                        (AtomMin, TyI32) -> {
-                            bytesPushStr(sb, "atomicMin(&"); bytesPushStr(sb, bName);
-                            bytesPushStr(sb, "[u32(v"); bytesPushStr(sb, intToStr(idx));
-                            bytesPushStr(sb, ")], v"); bytesPushStr(sb, intToStr(valId)); bytesPushStr(sb, ");\n")
-                        },
-                        (AtomMax, TyI32) -> {
-                            bytesPushStr(sb, "atomicMax(&"); bytesPushStr(sb, bName);
-                            bytesPushStr(sb, "[u32(v"); bytesPushStr(sb, intToStr(idx));
-                            bytesPushStr(sb, ")], v"); bytesPushStr(sb, intToStr(valId)); bytesPushStr(sb, ");\n")
-                        },
-                        (AtomOr, TyI32) -> {
-                            bytesPushStr(sb, "atomicOr(&"); bytesPushStr(sb, bName);
-                            bytesPushStr(sb, "[u32(v"); bytesPushStr(sb, intToStr(idx));
-                            bytesPushStr(sb, ")], v"); bytesPushStr(sb, intToStr(valId)); bytesPushStr(sb, ");\n")
-                        },
-                        _ -> {
-                            bytesPushStr(sb, "{ let _ai = u32(v"); bytesPushStr(sb, intToStr(idx));
-                            bytesPushStr(sb, "); var _old: u32 = atomicLoad(&"); bytesPushStr(sb, bName);
-                            bytesPushStr(sb, "[_ai]); loop { let _nxt: u32 = bitcast<u32>(bitcast<f32>(_old) + v");
-                            bytesPushStr(sb, intToStr(valId));
-                            bytesPushStr(sb, "); let _res = atomicCompareExchangeWeak(&"); bytesPushStr(sb, bName);
-                            bytesPushStr(sb, "[_ai], _old, _nxt); if (_res.exchanged) { break; } _old = _res.old_value; } }\n")
-                        },
+                        (_, TyI32) -> bytesPushStr(sb, wgslFetch(op, slot, idx, valId) + ";\n"),
+                        _ -> panic("unsupported WGSL atomic"),
                     }
                 },
                 SIf(c, tb, eb) -> {
@@ -386,6 +386,10 @@ def emitWgslStmts(sb: Bytes, stmts: Vec Stmt, tiles: Vec TileDecl, atomics: Vec 
                     emitWgslStmts(sb, body, tiles, atomics, writtens, depth + 1);
                     pushIndent(sb, depth);
                     bytesPushStr(sb, "}\n")
+                },
+                SStorageBarrier -> {
+                    pushIndent(sb, depth);
+                    bytesPushStr(sb, "storageBarrier();\n")
                 },
                 SBarrier -> {
                     pushIndent(sb, depth);
@@ -566,10 +570,17 @@ def emitWgslStmts(sb: Bytes, stmts: Vec Stmt, tiles: Vec TileDecl, atomics: Vec 
     }
 }
 
-/// Emit a complete, standalone WebGPU WGSL `@compute` module for `ir` with the given entry point name.
-pub def emitWgslKernelNamed(ir: KernelIR, entry: String): String = {
+/// Return an error before emission for invalid atomics or launch modes.
+pub def tryEmitWgslKernel(ir: KernelIR): Result String String = match checkedAtomicSlots(ir) {
+    Err(msg) -> Err(msg),
+    Ok(flags) -> Ok(emitCheckedWgsl(ir, "k_main", flags)),
+}
+
+pub def emitWgslKernelNamed(ir: KernelIR, entry: String): String =
+    emitCheckedWgsl(ir, entry, irAtomicBufSlots(ir))
+
+def emitCheckedWgsl(ir: KernelIR, entry: String, atomics: Vec Bool): String = {
     let sb = bytesNew();
-    let atomics = irAtomicBufSlots(ir);
     let writtens = irWrittenBufSlots(ir);
     let nb = vecLen(ir.bufTys);
 
@@ -647,7 +658,7 @@ pub def emitWgslKernelNamed(ir: KernelIR, entry: String): String = {
 
     let wgSize = match ir.launchMode {
         LaunchElements -> 64,
-        LaunchBlocks(bs) -> if (bs > 0) bs else 64,
+        LaunchBlocks(bs) -> bs,
     };
 
     if (usesWarpReduceStmts(ir.body)) {
@@ -675,6 +686,9 @@ pub def emitWgslKernelNamed(ir: KernelIR, entry: String): String = {
     bytesPushStr(sb, "  @builtin(workgroup_id) _wid: vec3<u32>,\n");
     bytesPushStr(sb, "  @builtin(local_invocation_id) _lid: vec3<u32>\n");
     bytesPushStr(sb, ") {\n");
+    // Keep the host ABI stable with layout:auto, even when neither resource
+    // appears in the body (e.g. a block kernel with no lifted scalars).
+    bytesPushStr(sb, "  _ = dims; _ = &sc;\n");
     bytesPushStr(sb, "  let sdr_tid: u32 = _gid.x;\n");
     bytesPushStr(sb, "  let sdr_bid: u32 = _wid.x;\n");
     bytesPushStr(sb, "  let sdr_bidy: u32 = _wid.y;\n");

@@ -1,0 +1,72 @@
+// Run from the package root, then serve that directory on localhost and open
+// tests/webgpu_collectives.html. Only generated shaders go into build/.
+use sys.fs.{writeFile, mkdirAll}
+use std.result.{Ok, Err}
+use kernel.edsl.{
+    i32, i2f, globalId, localId, groupId, paramI32, ltI, ifThen,
+    varNewI, varGetI, varSetI, bitAnd, bitOr, bitXor, shl, shr, f32ToBits, bitsToF32, storageBarrier
+}
+use kernel.parallel.{blockExclusiveScanI, kFloatToOrderedI32, kOrderedI32ToFloat}
+use kernel.webgpu.{
+    wgBufFromExternal, useWgBufI, useWgBufF, wgWriteI, wgReadI, wgReadF, wgWriteF,
+    wgAtomicMinI, wgAtomicMaxI, wgAtomicFetchAddI, wgAtomicFetchMinI, wgAtomicFetchMaxI,
+    wgAtomicFetchOrI, wgAtomicLoadI, wgAtomicStoreI, wgAtomicCasI, wgAtomicAddF,
+    compileWgslBlocks, compileWgslElements
+}
+
+def save(name: String, src: String): Void =
+    match writeFile("build/" + name + ".wgsl", src) {
+        Ok(_) -> (),
+        Err(e) -> panic(e),
+    }
+
+def main(): Void = {
+    let _ = mkdirAll("build");
+    let append = compileWgslElements("append", 4096, () -> {
+        let state = useWgBufI(wgBufFromExternal(1i32, 4));
+        let ids = useWgBufI(wgBufFromExternal(2i32, 4096));
+        let positions = useWgBufI(wgBufFromExternal(3i32, 4096));
+        let keys = useWgBufI(wgBufFromExternal(4i32, 4096));
+        let i = globalId();
+        let x = bitAnd(bitXor(i * 73, i32(149)), i32(4095));
+        wgAtomicMinI(state, i32(0), x - 2048);
+        wgAtomicMaxI(state, i32(1), x - 2048);
+        let key = kFloatToOrderedI32(i2f(x + 1) / i2f(i32(4096)));
+        wgAtomicMinI(state, i32(2), key);
+        let slot = wgAtomicFetchAddI(state, i32(3), i32(1));
+        wgWriteI(positions, i, slot);
+        wgWriteI(ids, slot, i);
+        let mask = shr(shl(i, i32(8)), i32(8));
+        let bits = f32ToBits(kOrderedI32ToFloat(key));
+        wgWriteI(keys, i, bitXor(bits, bitOr(mask, i32(256))))
+    });
+    save("append", append.wgsl);
+    let cas = compileWgslBlocks("cas", 1, 64, () -> {
+        let h = useWgBufI(wgBufFromExternal(1i32, 512));
+        let f = useWgBufF(wgBufFromExternal(2i32, 64));
+        let i = localId();
+        wgAtomicStoreI(h, i, i32(5));
+        wgWriteF(f, i, bitsToF32(i32(1065353216)));
+        storageBarrier();
+        wgWriteI(h, i + 64, wgAtomicFetchMinI(h, i, i32(-7)));
+        wgWriteI(h, i + 128, wgAtomicFetchMaxI(h, i, i32(8)));
+        wgWriteI(h, i + 192, wgAtomicFetchOrI(h, i, i32(3)));
+        wgWriteI(h, i + 256, wgAtomicCasI(h, i, i32(10), i32(-1)));
+        wgWriteI(h, i + 320, wgAtomicCasI(h, i, i32(11), i32(-33)));
+        wgWriteI(h, i + 384, wgAtomicLoadI(h, i));
+        wgAtomicAddF(f, i, wgReadF(f, i));
+        wgWriteI(h, i + 448, f32ToBits(wgReadF(f, i)))
+    });
+    save("cas", cas.wgsl);
+    let scan = compileWgslBlocks("scan", 16, 64, () -> {
+        let input = useWgBufI(wgBufFromExternal(1i32, 1000));
+        let output = useWgBufI(wgBufFromExternal(2i32, 1001));
+        let gid = globalId();
+        let active = ltI(gid, paramI32(1000));
+        let v = varNewI(i32(0));
+        ifThen(active, () -> varSetI(v, wgReadI(input, gid)));
+        let prefix = blockExclusiveScanI(varGetI(v));
+        ifThen(active, () -> wgWriteI(output, groupId() * 64 + localId(), prefix))
+    });
+    save("scan", scan.wgsl)
+}

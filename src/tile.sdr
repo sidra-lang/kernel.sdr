@@ -103,6 +103,8 @@ pub data Tile m n e {
     cols: Int,
 }
 
+instance !Send (Tile m n e)
+
 def newTile(ty: ScalarTy, rows: Int, cols: Int): Tile m n e = {
     let tid = allocTileDecl(activeBuilder(), ty, rows, cols);
     Tile { tileId: tid, rows: rows, cols: cols }

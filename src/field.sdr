@@ -273,6 +273,9 @@ pub def fieldSet1BF16(f: FieldBF16, i: Int, v: Float): Void = rawBufSetU16(f.buf
 pub data HandleF16  { slot: Int }
 pub data HandleBF16 { slot: Int }
 
+instance !Send HandleF16
+instance !Send HandleBF16
+
 pub def useFieldF16(f: FieldF16): HandleF16 =
     HandleF16 { slot: captureBufSlot(activeBuilder(), f.buf, TyF16) }
 
@@ -342,6 +345,10 @@ pub data StructHandle a {
     dim1: Int,
     numCh: Int,
 }
+
+instance !Send HandleF
+instance !Send HandleI
+instance !Send (StructHandle a)
 
 pub def useFieldF(f: FieldF): HandleF =
     HandleF { slot: captureBufSlot(activeBuilder(), f.buf, TyF32), dim1: f.dim1 }

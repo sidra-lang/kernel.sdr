@@ -36,6 +36,8 @@ pub data WgBuf {
     len: Int,
 }
 
+instance !Send WgBuf
+
 /// Wrap an external WebGPU `GPUBuffer` handle ID (zero copies, shared GPU memory).
 pub def wgBufFromExternal(id: Int32, len: Int): WgBuf =
     WgBuf { id: id, len: len }
@@ -45,10 +47,14 @@ pub data WgHandleF {
     stride: Int,
 }
 
+instance !Send WgHandleF
+
 pub data WgHandleI {
     slot: Int,
     stride: Int,
 }
+
+instance !Send WgHandleI
 
 /// Capture a float32 `WgBuf` into the active kernel builder.
 pub def useWgBufF(buf: WgBuf): WgHandleF =

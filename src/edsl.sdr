@@ -28,6 +28,10 @@ pub data ExprF { id: Int }
 pub data ExprI { id: Int }
 pub data ExprB { id: Int }
 
+instance !Send ExprF
+instance !Send ExprI
+instance !Send ExprB
+
 // Lift a runtime float into a lossless uniform scalar slot (0 recompilations when value changes!)
 pub verified def f32(v: Float): ExprF = {
     let b = activeBuilder();
@@ -280,6 +284,9 @@ pub verified def f2i(x: ExprF): ExprI = ExprI { id: emitLet(activeBuilder(), TyI
 pub data VarF { varId: Int }
 pub data VarI { varId: Int }
 
+instance !Send VarF
+instance !Send VarI
+
 pub verified def varNewF(init: ExprF): VarF = {
     let b = activeBuilder();
     let vid = allocVarId(b);
@@ -361,6 +368,9 @@ pub instance KWrite SharedI ExprI { def kWrite(sh: SharedI, idx: ExprI, v: ExprI
 
 pub data SharedF { slot: Int, len: Int }
 pub data SharedI { slot: Int, len: Int }
+
+instance !Send SharedF
+instance !Send SharedI
 
 pub verified def sharedNewF(len: Int): SharedF = {
     let slot = addSharedDecl(activeBuilder(), TyF32, len);

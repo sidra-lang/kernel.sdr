@@ -115,9 +115,9 @@ pub def wgAtomicFetchOrI(h: WgHandleI, i: ExprI, v: ExprI): ExprI =
 pub def wgAtomicCasI(h: WgHandleI, i: ExprI, expected: ExprI, desired: ExprI): ExprI =
     bufAtomicCasI(h.slot, i, expected, desired)
 
-instance KRead WgHandleF ExprF { def (@)(h: WgHandleF, i: ExprI): ExprF = wgReadF(h, i) }
+instance KRead WgHandleF ExprF { def (@@)(h: WgHandleF, i: ExprI): ExprF = wgReadF(h, i) }
 instance KWrite WgHandleF ExprF { def kWrite(h: WgHandleF, i: ExprI, v: ExprF): Void = wgWriteF(h, i, v) }
-instance KRead WgHandleI ExprI { def (@)(h: WgHandleI, i: ExprI): ExprI = wgReadI(h, i) }
+instance KRead WgHandleI ExprI { def (@@)(h: WgHandleI, i: ExprI): ExprI = wgReadI(h, i) }
 instance KWrite WgHandleI ExprI { def kWrite(h: WgHandleI, i: ExprI, v: ExprI): Void = wgWriteI(h, i, v) }
 
 // ============================================================================

@@ -107,43 +107,43 @@ verified def cmpI(op: BinOp, a: ExprI, c: ExprI): ExprB = {
 }
 
 // ExprF <-> ExprF
-pub instance Add ExprF ExprF ExprF { def (+)(a: ExprF, c: ExprF): ExprF = binF(OpAdd, a, c) }
-pub instance Sub ExprF ExprF ExprF { def (-)(a: ExprF, c: ExprF): ExprF = binF(OpSub, a, c) }
-pub instance Mul ExprF ExprF ExprF { def (*)(a: ExprF, c: ExprF): ExprF = binF(OpMul, a, c) }
-pub instance Div ExprF ExprF ExprF { def (/)(a: ExprF, c: ExprF): ExprF = binF(OpDiv, a, c) }
-pub instance Neg ExprF { def neg(a: ExprF): ExprF = ExprF { id: emitLet(activeBuilder(), TyF32, RvUnary(OpNeg, a.id)) } }
+instance Add ExprF ExprF ExprF { def (+)(a: ExprF, c: ExprF): ExprF = binF(OpAdd, a, c) }
+instance Sub ExprF ExprF ExprF { def (-)(a: ExprF, c: ExprF): ExprF = binF(OpSub, a, c) }
+instance Mul ExprF ExprF ExprF { def (*)(a: ExprF, c: ExprF): ExprF = binF(OpMul, a, c) }
+instance Div ExprF ExprF ExprF { def (/)(a: ExprF, c: ExprF): ExprF = binF(OpDiv, a, c) }
+instance Neg ExprF { def neg(a: ExprF): ExprF = ExprF { id: emitLet(activeBuilder(), TyF32, RvUnary(OpNeg, a.id)) } }
 
 // Mixed Float <-> ExprF (auto-lifts host Float into uniform slot!)
-pub instance Add Float ExprF ExprF { def (+)(a: Float, c: ExprF): ExprF = binF(OpAdd, f32(a), c) }
-pub instance Add ExprF Float ExprF { def (+)(a: ExprF, c: Float): ExprF = binF(OpAdd, a, f32(c)) }
-pub instance Sub Float ExprF ExprF { def (-)(a: Float, c: ExprF): ExprF = binF(OpSub, f32(a), c) }
-pub instance Sub ExprF Float ExprF { def (-)(a: ExprF, c: Float): ExprF = binF(OpSub, a, f32(c)) }
-pub instance Mul Float ExprF ExprF { def (*)(a: Float, c: ExprF): ExprF = binF(OpMul, f32(a), c) }
-pub instance Mul ExprF Float ExprF { def (*)(a: ExprF, c: Float): ExprF = binF(OpMul, a, f32(c)) }
-pub instance Div Float ExprF ExprF { def (/)(a: Float, c: ExprF): ExprF = binF(OpDiv, f32(a), c) }
-pub instance Div ExprF Float ExprF { def (/)(a: ExprF, c: Float): ExprF = binF(OpDiv, a, f32(c)) }
+instance Add Float ExprF ExprF { def (+)(a: Float, c: ExprF): ExprF = binF(OpAdd, f32(a), c) }
+instance Add ExprF Float ExprF { def (+)(a: ExprF, c: Float): ExprF = binF(OpAdd, a, f32(c)) }
+instance Sub Float ExprF ExprF { def (-)(a: Float, c: ExprF): ExprF = binF(OpSub, f32(a), c) }
+instance Sub ExprF Float ExprF { def (-)(a: ExprF, c: Float): ExprF = binF(OpSub, a, f32(c)) }
+instance Mul Float ExprF ExprF { def (*)(a: Float, c: ExprF): ExprF = binF(OpMul, f32(a), c) }
+instance Mul ExprF Float ExprF { def (*)(a: ExprF, c: Float): ExprF = binF(OpMul, a, f32(c)) }
+instance Div Float ExprF ExprF { def (/)(a: Float, c: ExprF): ExprF = binF(OpDiv, f32(a), c) }
+instance Div ExprF Float ExprF { def (/)(a: ExprF, c: Float): ExprF = binF(OpDiv, a, f32(c)) }
 
 // ExprI <-> ExprI
-pub instance Add ExprI ExprI ExprI { def (+)(a: ExprI, c: ExprI): ExprI = binI(OpAdd, a, c) }
-pub instance Sub ExprI ExprI ExprI { def (-)(a: ExprI, c: ExprI): ExprI = binI(OpSub, a, c) }
-pub instance Mul ExprI ExprI ExprI { def (*)(a: ExprI, c: ExprI): ExprI = binI(OpMul, a, c) }
-pub instance Div ExprI ExprI ExprI { def (/)(a: ExprI, c: ExprI): ExprI = binI(OpDiv, a, c) }
-pub instance Neg ExprI { def neg(a: ExprI): ExprI = ExprI { id: emitLet(activeBuilder(), TyI32, RvUnary(OpNeg, a.id)) } }
+instance Add ExprI ExprI ExprI { def (+)(a: ExprI, c: ExprI): ExprI = binI(OpAdd, a, c) }
+instance Sub ExprI ExprI ExprI { def (-)(a: ExprI, c: ExprI): ExprI = binI(OpSub, a, c) }
+instance Mul ExprI ExprI ExprI { def (*)(a: ExprI, c: ExprI): ExprI = binI(OpMul, a, c) }
+instance Div ExprI ExprI ExprI { def (/)(a: ExprI, c: ExprI): ExprI = binI(OpDiv, a, c) }
+instance Neg ExprI { def neg(a: ExprI): ExprI = ExprI { id: emitLet(activeBuilder(), TyI32, RvUnary(OpNeg, a.id)) } }
 
 // Mixed Int <-> ExprI
-pub instance Add Int ExprI ExprI { def (+)(a: Int, c: ExprI): ExprI = binI(OpAdd, i32(a), c) }
-pub instance Add ExprI Int ExprI { def (+)(a: ExprI, c: Int): ExprI = binI(OpAdd, a, i32(c)) }
-pub instance Sub Int ExprI ExprI { def (-)(a: Int, c: ExprI): ExprI = binI(OpSub, i32(a), c) }
-pub instance Sub ExprI Int ExprI { def (-)(a: ExprI, c: Int): ExprI = binI(OpSub, a, i32(c)) }
-pub instance Mul Int ExprI ExprI { def (*)(a: Int, c: ExprI): ExprI = binI(OpMul, i32(a), c) }
-pub instance Mul ExprI Int ExprI { def (*)(a: ExprI, c: Int): ExprI = binI(OpMul, a, i32(c)) }
-pub instance Div Int ExprI ExprI { def (/)(a: Int, c: ExprI): ExprI = binI(OpDiv, i32(a), c) }
-pub instance Div ExprI Int ExprI { def (/)(a: ExprI, c: Int): ExprI = binI(OpDiv, a, i32(c)) }
+instance Add Int ExprI ExprI { def (+)(a: Int, c: ExprI): ExprI = binI(OpAdd, i32(a), c) }
+instance Add ExprI Int ExprI { def (+)(a: ExprI, c: Int): ExprI = binI(OpAdd, a, i32(c)) }
+instance Sub Int ExprI ExprI { def (-)(a: Int, c: ExprI): ExprI = binI(OpSub, i32(a), c) }
+instance Sub ExprI Int ExprI { def (-)(a: ExprI, c: Int): ExprI = binI(OpSub, a, i32(c)) }
+instance Mul Int ExprI ExprI { def (*)(a: Int, c: ExprI): ExprI = binI(OpMul, i32(a), c) }
+instance Mul ExprI Int ExprI { def (*)(a: ExprI, c: Int): ExprI = binI(OpMul, a, i32(c)) }
+instance Div Int ExprI ExprI { def (/)(a: Int, c: ExprI): ExprI = binI(OpDiv, i32(a), c) }
+instance Div ExprI Int ExprI { def (/)(a: ExprI, c: Int): ExprI = binI(OpDiv, a, i32(c)) }
 
-pub instance Rem ExprI { def (%)(a: ExprI, c: ExprI): ExprI = binI(OpMod, a, c) }
-pub instance BitAnd ExprI { def (&)(a: ExprI, c: ExprI): ExprI = binI(OpBitAnd, a, c) }
-pub instance BitOr ExprI { def (|)(a: ExprI, c: ExprI): ExprI = binI(OpBitOr, a, c) }
-pub instance BitXor ExprI { def (^)(a: ExprI, c: ExprI): ExprI = binI(OpBitXor, a, c) }
+instance Rem ExprI { def (%)(a: ExprI, c: ExprI): ExprI = binI(OpMod, a, c) }
+instance BitAnd ExprI { def (&)(a: ExprI, c: ExprI): ExprI = binI(OpBitAnd, a, c) }
+instance BitOr ExprI { def (|)(a: ExprI, c: ExprI): ExprI = binI(OpBitOr, a, c) }
+instance BitXor ExprI { def (^)(a: ExprI, c: ExprI): ExprI = binI(OpBitXor, a, c) }
 
 pub verified def modI(a: ExprI, c: ExprI): ExprI = binI(OpMod, a, c)
 pub verified def bitAnd(a: ExprI, c: ExprI): ExprI = binI(OpBitAnd, a, c)
@@ -174,7 +174,7 @@ pub concept KernelCmp a b {
     def (!=~)(x: a, y: b): ExprB
 }
 
-pub instance KernelCmp ExprF ExprF {
+instance KernelCmp ExprF ExprF {
     def (<~)(a: ExprF, c: ExprF): ExprB = cmpF(OpLt, a, c)
     def (<=~)(a: ExprF, c: ExprF): ExprB = cmpF(OpLe, a, c)
     def (>~)(a: ExprF, c: ExprF): ExprB = cmpF(OpGt, a, c)
@@ -183,7 +183,7 @@ pub instance KernelCmp ExprF ExprF {
     def (!=~)(a: ExprF, c: ExprF): ExprB = cmpF(OpNe, a, c)
 }
 
-pub instance KernelCmp ExprF Float {
+instance KernelCmp ExprF Float {
     def (<~)(a: ExprF, c: Float): ExprB = cmpF(OpLt, a, f32(c))
     def (<=~)(a: ExprF, c: Float): ExprB = cmpF(OpLe, a, f32(c))
     def (>~)(a: ExprF, c: Float): ExprB = cmpF(OpGt, a, f32(c))
@@ -192,7 +192,7 @@ pub instance KernelCmp ExprF Float {
     def (!=~)(a: ExprF, c: Float): ExprB = cmpF(OpNe, a, f32(c))
 }
 
-pub instance KernelCmp Float ExprF {
+instance KernelCmp Float ExprF {
     def (<~)(a: Float, c: ExprF): ExprB = cmpF(OpLt, f32(a), c)
     def (<=~)(a: Float, c: ExprF): ExprB = cmpF(OpLe, f32(a), c)
     def (>~)(a: Float, c: ExprF): ExprB = cmpF(OpGt, f32(a), c)
@@ -201,7 +201,7 @@ pub instance KernelCmp Float ExprF {
     def (!=~)(a: Float, c: ExprF): ExprB = cmpF(OpNe, f32(a), c)
 }
 
-pub instance KernelCmp ExprI ExprI {
+instance KernelCmp ExprI ExprI {
     def (<~)(a: ExprI, c: ExprI): ExprB = cmpI(OpLt, a, c)
     def (<=~)(a: ExprI, c: ExprI): ExprB = cmpI(OpLe, a, c)
     def (>~)(a: ExprI, c: ExprI): ExprB = cmpI(OpGt, a, c)
@@ -210,7 +210,7 @@ pub instance KernelCmp ExprI ExprI {
     def (!=~)(a: ExprI, c: ExprI): ExprB = cmpI(OpNe, a, c)
 }
 
-pub instance KernelCmp ExprI Int {
+instance KernelCmp ExprI Int {
     def (<~)(a: ExprI, c: Int): ExprB = cmpI(OpLt, a, i32(c))
     def (<=~)(a: ExprI, c: Int): ExprB = cmpI(OpLe, a, i32(c))
     def (>~)(a: ExprI, c: Int): ExprB = cmpI(OpGt, a, i32(c))
@@ -219,7 +219,7 @@ pub instance KernelCmp ExprI Int {
     def (!=~)(a: ExprI, c: Int): ExprB = cmpI(OpNe, a, i32(c))
 }
 
-pub instance KernelCmp Int ExprI {
+instance KernelCmp Int ExprI {
     def (<~)(a: Int, c: ExprI): ExprB = cmpI(OpLt, i32(a), c)
     def (<=~)(a: Int, c: ExprI): ExprB = cmpI(OpLe, i32(a), c)
     def (>~)(a: Int, c: ExprI): ExprB = cmpI(OpGt, i32(a), c)
@@ -331,36 +331,36 @@ pub concept KVarInit e v | e -> v {
     def kVar(init: e): v
 }
 
-pub instance KVar VarF ExprF {
+instance KVar VarF ExprF {
     def val(v: VarF): ExprF = varGetF(v)
     def (:=)(v: VarF, x: ExprF): Void = varSetF(v, x)
     def (:+)(v: VarF, x: ExprF): Void = varAddF(v, x)
 }
 
-pub instance KVar VarI ExprI {
+instance KVar VarI ExprI {
     def val(v: VarI): ExprI = varGetI(v)
     def (:=)(v: VarI, x: ExprI): Void = varSetI(v, x)
     def (:+)(v: VarI, x: ExprI): Void = varAddI(v, x)
 }
 
-pub instance KVarInit ExprF VarF { def kVar(init: ExprF): VarF = varNewF(init) }
-pub instance KVarInit ExprI VarI { def kVar(init: ExprI): VarI = varNewI(init) }
-pub instance KVarInit Float VarF { def kVar(init: Float): VarF = varNewF(f32(init)) }
-pub instance KVarInit Int VarI   { def kVar(init: Int): VarI   = varNewI(i32(init)) }
+instance KVarInit ExprF VarF { def kVar(init: ExprF): VarF = varNewF(init) }
+instance KVarInit ExprI VarI { def kVar(init: ExprI): VarI = varNewI(init) }
+instance KVarInit Float VarF { def kVar(init: Float): VarF = varNewF(f32(init)) }
+instance KVarInit Int VarI   { def kVar(init: Int): VarI   = varNewI(i32(init)) }
 
 /// Unified 1D indexed read (`h @ idx`) and write (`kWrite(h, idx, v)`) for fields and shared memory.
 pub concept KRead h e | h -> e {
-    def (@)(h: h, idx: ExprI): e
+    def (@@)(h: h, idx: ExprI): e
 }
 
 pub concept KWrite h e | h -> e {
     def kWrite(h: h, idx: ExprI, v: e): Void
 }
 
-pub instance KRead SharedF ExprF { def (@)(sh: SharedF, idx: ExprI): ExprF = sharedReadF(sh, idx) }
-pub instance KRead SharedI ExprI { def (@)(sh: SharedI, idx: ExprI): ExprI = sharedReadI(sh, idx) }
-pub instance KWrite SharedF ExprF { def kWrite(sh: SharedF, idx: ExprI, v: ExprF): Void = sharedWriteF(sh, idx, v) }
-pub instance KWrite SharedI ExprI { def kWrite(sh: SharedI, idx: ExprI, v: ExprI): Void = sharedWriteI(sh, idx, v) }
+instance KRead SharedF ExprF { def (@@)(sh: SharedF, idx: ExprI): ExprF = sharedReadF(sh, idx) }
+instance KRead SharedI ExprI { def (@@)(sh: SharedI, idx: ExprI): ExprI = sharedReadI(sh, idx) }
+instance KWrite SharedF ExprF { def kWrite(sh: SharedF, idx: ExprI, v: ExprF): Void = sharedWriteF(sh, idx, v) }
+instance KWrite SharedI ExprI { def kWrite(sh: SharedI, idx: ExprI, v: ExprI): Void = sharedWriteI(sh, idx, v) }
 
 // ============================================================================
 // Threadgroup / Shared Memory & Barrier

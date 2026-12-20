@@ -40,18 +40,18 @@ pub data T96 {}
 pub data T128 {}
 pub data T256 {}
 
-pub instance TileDim T1   { def tileDimVal(_: DimProxy T1): Int = 1 }
-pub instance TileDim T2   { def tileDimVal(_: DimProxy T2): Int = 2 }
-pub instance TileDim T4   { def tileDimVal(_: DimProxy T4): Int = 4 }
-pub instance TileDim T8   { def tileDimVal(_: DimProxy T8): Int = 8 }
-pub instance TileDim T16  { def tileDimVal(_: DimProxy T16): Int = 16 }
-pub instance TileDim T24  { def tileDimVal(_: DimProxy T24): Int = 24 }
-pub instance TileDim T32  { def tileDimVal(_: DimProxy T32): Int = 32 }
-pub instance TileDim T48  { def tileDimVal(_: DimProxy T48): Int = 48 }
-pub instance TileDim T64  { def tileDimVal(_: DimProxy T64): Int = 64 }
-pub instance TileDim T96  { def tileDimVal(_: DimProxy T96): Int = 96 }
-pub instance TileDim T128 { def tileDimVal(_: DimProxy T128): Int = 128 }
-pub instance TileDim T256 { def tileDimVal(_: DimProxy T256): Int = 256 }
+instance TileDim T1   { def tileDimVal(_: DimProxy T1): Int = 1 }
+instance TileDim T2   { def tileDimVal(_: DimProxy T2): Int = 2 }
+instance TileDim T4   { def tileDimVal(_: DimProxy T4): Int = 4 }
+instance TileDim T8   { def tileDimVal(_: DimProxy T8): Int = 8 }
+instance TileDim T16  { def tileDimVal(_: DimProxy T16): Int = 16 }
+instance TileDim T24  { def tileDimVal(_: DimProxy T24): Int = 24 }
+instance TileDim T32  { def tileDimVal(_: DimProxy T32): Int = 32 }
+instance TileDim T48  { def tileDimVal(_: DimProxy T48): Int = 48 }
+instance TileDim T64  { def tileDimVal(_: DimProxy T64): Int = 64 }
+instance TileDim T96  { def tileDimVal(_: DimProxy T96): Int = 96 }
+instance TileDim T128 { def tileDimVal(_: DimProxy T128): Int = 128 }
+instance TileDim T256 { def tileDimVal(_: DimProxy T256): Int = 256 }
 
 // ============================================================================
 // 2. Tile Element Type Markers & Buffer Handle Concept
@@ -67,9 +67,9 @@ pub data TF32 {}
 pub data TF16 {}
 pub data TBF16 {}
 
-pub instance TileElem TF32  { def tileScalarTy(_: ElemProxy TF32): ScalarTy = TyF32 }
-pub instance TileElem TF16  { def tileScalarTy(_: ElemProxy TF16): ScalarTy = TyF16 }
-pub instance TileElem TBF16 { def tileScalarTy(_: ElemProxy TBF16): ScalarTy = TyBF16 }
+instance TileElem TF32  { def tileScalarTy(_: ElemProxy TF32): ScalarTy = TyF32 }
+instance TileElem TF16  { def tileScalarTy(_: ElemProxy TF16): ScalarTy = TyF16 }
+instance TileElem TBF16 { def tileScalarTy(_: ElemProxy TBF16): ScalarTy = TyBF16 }
 
 /// Buffer handle abstraction for `HandleF`, `HandleF16`, and `HandleBF16`.
 pub concept TileBuf h {
@@ -77,17 +77,17 @@ pub concept TileBuf h {
     def tileBufTy(h: h): ScalarTy
 }
 
-pub instance TileBuf HandleF {
+instance TileBuf HandleF {
     def tileBufSlot(h: HandleF): Int = h.slot
     def tileBufTy(_: HandleF): ScalarTy = TyF32
 }
 
-pub instance TileBuf HandleF16 {
+instance TileBuf HandleF16 {
     def tileBufSlot(h: HandleF16): Int = h.slot
     def tileBufTy(_: HandleF16): ScalarTy = TyF16
 }
 
-pub instance TileBuf HandleBF16 {
+instance TileBuf HandleBF16 {
     def tileBufSlot(h: HandleBF16): Int = h.slot
     def tileBufTy(_: HandleBF16): ScalarTy = TyBF16
 }
@@ -111,7 +111,7 @@ def newTile(ty: ScalarTy, rows: Int, cols: Int): Tile m n e = {
 }
 
 /// Allocate a tile filled with a scalar value `v`.
-pub def tileFill(v: ExprF): (TileDim m, TileDim n, TileElem e) => (ExprF) -> Tile m n e = {
+pub def (TileDim m, TileDim n, TileElem e) => tileFill(v: ExprF): Tile m n e = {
     let pm: DimProxy m = DimProxy;
     let pn: DimProxy n = DimProxy;
     let pe: ElemProxy e = ElemProxy;
@@ -121,28 +121,15 @@ pub def tileFill(v: ExprF): (TileDim m, TileDim n, TileElem e) => (ExprF) -> Til
 }
 
 /// Allocate a zero-initialized tile.
-pub def tileZero(): (TileDim m, TileDim n, TileElem e) => () -> Tile m n e =
+pub def (TileDim m, TileDim n, TileElem e) => tileZero(): Tile m n e =
     tileFill(f32(0.0))
 
 /// Cooperatively load a `m x n` tile from `h` at `(rowOff, colOff)` with row stride `stride`.
-pub def loadTile(
-    h: h,
-    rowOff: ExprI,
-    colOff: ExprI,
-    stride: ExprI
-): (TileDim m, TileDim n, TileElem e, TileBuf h) => (h, ExprI, ExprI, ExprI) -> Tile m n e =
+pub def (TileDim m, TileDim n, TileElem e, TileBuf h) => loadTile(h: h, rowOff: ExprI, colOff: ExprI, stride: ExprI): Tile m n e =
     loadTileMasked(h, rowOff, colOff, stride, i32(0x7fffffff), i32(0x7fffffff), f32(0.0))
 
 /// Cooperatively load a `m x n` tile with bounds `(validRows, validCols)` and `padVal` fill.
-pub def loadTileMasked(
-    h: h,
-    rowOff: ExprI,
-    colOff: ExprI,
-    stride: ExprI,
-    validRows: ExprI,
-    validCols: ExprI,
-    padVal: ExprF
-): (TileDim m, TileDim n, TileElem e, TileBuf h) => (h, ExprI, ExprI, ExprI, ExprI, ExprI, ExprF) -> Tile m n e = {
+pub def (TileDim m, TileDim n, TileElem e, TileBuf h) => loadTileMasked(h: h, rowOff: ExprI, colOff: ExprI, stride: ExprI, validRows: ExprI, validCols: ExprI, padVal: ExprF): Tile m n e = {
     let pm: DimProxy m = DimProxy;
     let pn: DimProxy n = DimProxy;
     let pe: ElemProxy e = ElemProxy;
@@ -156,25 +143,11 @@ pub def loadTileMasked(
 }
 
 /// Cooperatively store a `m x n` tile to `h` at `(rowOff, colOff)` with row stride `stride`.
-pub def storeTile(
-    h: h,
-    rowOff: ExprI,
-    colOff: ExprI,
-    stride: ExprI,
-    t: Tile m n e
-): (TileBuf h) => (h, ExprI, ExprI, ExprI, Tile m n e) -> Void =
+pub def (TileBuf h) => storeTile(h: h, rowOff: ExprI, colOff: ExprI, stride: ExprI, t: Tile m n e): Void =
     storeTileMasked(h, rowOff, colOff, stride, i32(0x7fffffff), i32(0x7fffffff), t)
 
 /// Cooperatively store a `m x n` tile with bounds `(validRows, validCols)`.
-pub def storeTileMasked(
-    h: h,
-    rowOff: ExprI,
-    colOff: ExprI,
-    stride: ExprI,
-    validRows: ExprI,
-    validCols: ExprI,
-    t: Tile m n e
-): (TileBuf h) => (h, ExprI, ExprI, ExprI, ExprI, ExprI, Tile m n e) -> Void =
+pub def (TileBuf h) => storeTileMasked(h: h, rowOff: ExprI, colOff: ExprI, stride: ExprI, validRows: ExprI, validCols: ExprI, t: Tile m n e): Void =
     emitStmt(activeBuilder(), STileStore(
         t.tileId, tileBufSlot(h), tileBufTy(h),
         rowOff.id, colOff.id, stride.id,
@@ -193,7 +166,7 @@ pub def tileSet(dst: Tile m n e, src: Tile m n e): Void =
     emitStmt(activeBuilder(), STileBinScalar(OpAdd, dst.tileId, src.tileId, f32(0.0).id))
 
 /// Cast a tile between element precisions (`TF32` <-> `TF16` / `TBF16`).
-pub def tileCast(t: Tile m n src): (TileElem dst) => (Tile m n src) -> Tile m n dst = {
+pub def (TileElem dst) => tileCast(t: Tile m n src): Tile m n dst = {
     let pd: ElemProxy dst = ElemProxy;
     let out: Tile m n dst = newTile(tileScalarTy(pd), t.rows, t.cols);
     emitStmt(activeBuilder(), STileBinScalar(OpAdd, out.tileId, t.tileId, f32(0.0).id));
@@ -222,66 +195,66 @@ def tileUn(op: UnaryOp, a: Tile m n e, ty: ScalarTy): Tile m n e = {
     out
 }
 
-pub instance (TileElem e) => Add (Tile m n e) (Tile m n e) (Tile m n e) {
+instance (TileElem e) => Add (Tile m n e) (Tile m n e) (Tile m n e) {
     def (+)(a: Tile m n e, b: Tile m n e): Tile m n e = {
         let pe: ElemProxy e = ElemProxy;
         tileBin(OpAdd, a, b, tileScalarTy(pe))
     }
 }
 
-pub instance (TileElem e) => Sub (Tile m n e) (Tile m n e) (Tile m n e) {
+instance (TileElem e) => Sub (Tile m n e) (Tile m n e) (Tile m n e) {
     def (-)(a: Tile m n e, b: Tile m n e): Tile m n e = {
         let pe: ElemProxy e = ElemProxy;
         tileBin(OpSub, a, b, tileScalarTy(pe))
     }
 }
 
-pub instance (TileElem e) => Mul (Tile m n e) (Tile m n e) (Tile m n e) {
+instance (TileElem e) => Mul (Tile m n e) (Tile m n e) (Tile m n e) {
     def (*)(a: Tile m n e, b: Tile m n e): Tile m n e = {
         let pe: ElemProxy e = ElemProxy;
         tileBin(OpMul, a, b, tileScalarTy(pe))
     }
 }
 
-pub instance (TileElem e) => Div (Tile m n e) (Tile m n e) (Tile m n e) {
+instance (TileElem e) => Div (Tile m n e) (Tile m n e) (Tile m n e) {
     def (/)(a: Tile m n e, b: Tile m n e): Tile m n e = {
         let pe: ElemProxy e = ElemProxy;
         tileBin(OpDiv, a, b, tileScalarTy(pe))
     }
 }
 
-pub instance (TileElem e) => Add (Tile m n e) ExprF (Tile m n e) {
+instance (TileElem e) => Add (Tile m n e) ExprF (Tile m n e) {
     def (+)(a: Tile m n e, s: ExprF): Tile m n e = {
         let pe: ElemProxy e = ElemProxy;
         tileBinS(OpAdd, a, s, tileScalarTy(pe))
     }
 }
 
-pub instance (TileElem e) => Mul (Tile m n e) ExprF (Tile m n e) {
+instance (TileElem e) => Mul (Tile m n e) ExprF (Tile m n e) {
     def (*)(a: Tile m n e, s: ExprF): Tile m n e = {
         let pe: ElemProxy e = ElemProxy;
         tileBinS(OpMul, a, s, tileScalarTy(pe))
     }
 }
 
-pub instance (TileElem e) => Mul (Tile m n e) Float (Tile m n e) {
+instance (TileElem e) => Mul (Tile m n e) Float (Tile m n e) {
     def (*)(a: Tile m n e, s: Float): Tile m n e = {
         let pe: ElemProxy e = ElemProxy;
         tileBinS(OpMul, a, f32(s), tileScalarTy(pe))
     }
 }
 
-pub def tileExp(a: Tile m n e): (TileElem e) => (Tile m n e) -> Tile m n e = {
+pub def (TileElem e) => tileExp(a: Tile m n e): Tile m n e = {
     let pe: ElemProxy e = ElemProxy;
     tileUn(OpExp, a, tileScalarTy(pe))
 }
 
-pub def tileMax(a: Tile m n e, b: Tile m n e): (TileElem e) => (Tile m n e, Tile m n e) -> Tile m n e = {
+pub def (TileElem e) => tileMax(a: Tile m n e, b: Tile m n e): Tile m n e = {
     let pe: ElemProxy e = ElemProxy;
     tileBin(OpMax, a, b, tileScalarTy(pe))
 }
 
-pub def tileMin(a: Tile m n e, b: Tile m n e): (TileElem e) => (Tile m n e, Tile m n e) -> Tile m n e = {
+pub def (TileElem e) => tileMin(a: Tile m n e, b: Tile m n e): Tile m n e = {
     let pe: ElemProxy e = ElemProxy;
     tileBin(OpMin, a, b, tileScalarTy(pe))
 }

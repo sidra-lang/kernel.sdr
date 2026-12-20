@@ -27,11 +27,11 @@ use kernel.edsl.{
 }
 use kernel.linalg.{Vec2, Vec3, Vec4, Mat2, Mat3, vec2, vec3, vec4, mat2, mat3}
 
-pub data LayoutKind : Eq {
+pub data LayoutKind {
     SoA,    // Structure of Arrays: channel `ch` is contiguous [ch * count + elemIdx]
     AoS,    // Array of Structures: element `elemIdx` channels are interleaved [elemIdx * numCh + ch]
     Morton, // 2D Z-order curve: [morton2D(x, y) * numCh + ch] for 2D grids
-}
+} : Eq
 
 // ============================================================================
 // 2D Morton (Z-order) Bit-Interleaving (Host & Kernel eDSL)
@@ -70,7 +70,7 @@ pub concept FieldElem a {
     def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, val: a): Void
 }
 
-pub instance FieldElem ExprF {
+instance FieldElem ExprF {
     def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): ExprF = {
         let c = cellGet(ch);
         cellSet(ch, c + 1);
@@ -83,7 +83,7 @@ pub instance FieldElem ExprF {
     }
 }
 
-pub instance FieldElem Vec2 {
+instance FieldElem Vec2 {
     def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): Vec2 = {
         let x = elemRead(loadCh, ch);
         let y = elemRead(loadCh, ch);
@@ -95,7 +95,7 @@ pub instance FieldElem Vec2 {
     }
 }
 
-pub instance FieldElem Mat2 {
+instance FieldElem Mat2 {
     def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): Mat2 = {
         let m00 = elemRead(loadCh, ch);
         let m01 = elemRead(loadCh, ch);
@@ -155,7 +155,7 @@ instance FieldElem Mat3 {
     }
 }
 
-pub instance FieldElem Unit {
+instance FieldElem Unit {
     def elemRead(_: (Int) -> ExprF, _: Cell Int): Unit = Unit
     def elemWrite(_: (Int, ExprF) -> Void, _: Cell Int, _: Unit): Void = ()
 }
@@ -176,7 +176,7 @@ instance (FieldElem a) => FieldElem (GenCtor l a) {
     }
 }
 
-pub instance (FieldElem a, FieldElem b) => FieldElem (Prod a b) {
+instance (FieldElem a, FieldElem b) => FieldElem (Prod a b) {
     def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): Prod a b = {
         let l = elemRead(loadCh, ch);
         let r = elemRead(loadCh, ch);
@@ -437,17 +437,17 @@ pub def atomicAdd2(h: StructHandle a, x: ExprI, y: ExprI, val: a): Void =
     elemWrite((ch, v) -> bufAtomicAddF(h.slot, sfIdx2(h, x, y, ch), v), cellNew(0), val)
 
 // Ergonomic `h @ idx` and `kWrite(h, idx, val)` instances for all 1D field handles
-pub instance KRead HandleF ExprF { def (@)(h: HandleF, i: ExprI): ExprF = read1F(h, i) }
-pub instance KWrite HandleF ExprF { def kWrite(h: HandleF, i: ExprI, v: ExprF): Void = write1F(h, i, v) }
+instance KRead HandleF ExprF { def (@@)(h: HandleF, i: ExprI): ExprF = read1F(h, i) }
+instance KWrite HandleF ExprF { def kWrite(h: HandleF, i: ExprI, v: ExprF): Void = write1F(h, i, v) }
 
-pub instance KRead HandleI ExprI { def (@)(h: HandleI, i: ExprI): ExprI = read1I(h, i) }
-pub instance KWrite HandleI ExprI { def kWrite(h: HandleI, i: ExprI, v: ExprI): Void = write1I(h, i, v) }
+instance KRead HandleI ExprI { def (@@)(h: HandleI, i: ExprI): ExprI = read1I(h, i) }
+instance KWrite HandleI ExprI { def kWrite(h: HandleI, i: ExprI, v: ExprI): Void = write1I(h, i, v) }
 
-pub instance KRead HandleF16 ExprF { def (@)(h: HandleF16, i: ExprI): ExprF = read1F16(h, i) }
-pub instance KWrite HandleF16 ExprF { def kWrite(h: HandleF16, i: ExprI, v: ExprF): Void = write1F16(h, i, v) }
+instance KRead HandleF16 ExprF { def (@@)(h: HandleF16, i: ExprI): ExprF = read1F16(h, i) }
+instance KWrite HandleF16 ExprF { def kWrite(h: HandleF16, i: ExprI, v: ExprF): Void = write1F16(h, i, v) }
 
-pub instance KRead HandleBF16 ExprF { def (@)(h: HandleBF16, i: ExprI): ExprF = read1BF16(h, i) }
-pub instance KWrite HandleBF16 ExprF { def kWrite(h: HandleBF16, i: ExprI, v: ExprF): Void = write1BF16(h, i, v) }
+instance KRead HandleBF16 ExprF { def (@@)(h: HandleBF16, i: ExprI): ExprF = read1BF16(h, i) }
+instance KWrite HandleBF16 ExprF { def kWrite(h: HandleBF16, i: ExprI, v: ExprF): Void = write1BF16(h, i, v) }
 
-pub instance (FieldElem a) => KRead (StructHandle a) a { def (@)(h: StructHandle a, i: ExprI): a = read1(h, i) }
-pub instance (FieldElem a) => KWrite (StructHandle a) a { def kWrite(h: StructHandle a, i: ExprI, v: a): Void = write1(h, i, v) }
+instance (FieldElem a) => KRead (StructHandle a) a { def (@@)(h: StructHandle a, i: ExprI): a = read1(h, i) }
+instance (FieldElem a) => KWrite (StructHandle a) a { def kWrite(h: StructHandle a, i: ExprI, v: a): Void = write1(h, i, v) }

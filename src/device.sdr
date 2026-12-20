@@ -86,11 +86,11 @@ pub verified def f16BitsToFloat(h: Int): Float = {
     else bitsToF32(sign | ((exp + 112) << 23) | (mant << 13))
 }
 
-pub data Device : Eq {
+pub data Device {
     Cpu,
     Metal(Int),
     Cuda(Int),
-}
+} : Eq
 
 pub verified def safeBufCount(n: Int): Int
     ensures r -> (n <= 0 ==> r == 1) && (n > 0 ==> r == n)

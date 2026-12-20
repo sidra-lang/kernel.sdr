@@ -29,7 +29,7 @@ use kernel.edsl.{
     warpReduceSum, warpReduceMax,
     ltF, gtF, ltI, geI, eqI, modI, andB, selectF, kSin, kExp, kSqrt, kRsqrt, kLog, kFloor, kClampF, kMaxF, kAtan2, i2f, f2i,
     varNewF, varGetF, varSetF, varAddF, varNewI, varGetI, varSetI,
-    kVar, val, (:=), (:+), (<~), (<=~), (>~), (>=~), (==~), (!=~), (@), kWrite,
+    kVar, val, (:=), (:+), (<~), (<=~), (>~), (>=~), (==~), (!=~), (@@), kWrite,
     groupId, globalId, bitAnd, bitOr, bitXor, shl, shr, f32ToBits, bitsToF32, storageBarrier,
     sharedNewF, sharedReadF, sharedWriteF, barrier,
     ifThen, ifThenElse, forRange, forRangeStep, whileLoop
@@ -83,22 +83,22 @@ def approxEq(a: Float, b: Float, eps: Float): Bool = abs(a - b) <= eps
 // Plain Sidra ADTs as GPU/CPU Structured Fields (zero magic channel indices!)
 // ============================================================================
 
-data SimpleParticle : FieldElem {
+data SimpleParticle {
     pos: Vec2,
     vel: Vec2,
-}
+} : FieldElem
 
-data MpmParticle : FieldElem {
+data MpmParticle {
     x: Vec2,
     v: Vec2,
     c: Mat2,
     f: Mat2,
-}
+} : FieldElem
 
-data GridCell : FieldElem {
+data GridCell {
     mv: Vec2,
     mass: ExprF,
-}
+} : FieldElem
 
 // ============================================================================
 // Test 1: Shape-Agnostic Zero-Recompile Caching + Lossless 32-bit Int Uniform
@@ -1200,7 +1200,7 @@ def testErgonomicEdsl(dev: Device, tag: String): Void = {
         whileLoop(
             () -> andB(val(cnt) <~ 4, val(acc) <~ 100.0),
             () -> {
-                acc :+ (ha @ tid) + i2f(mask);
+                acc :+ (ha @@ tid) + i2f(mask);
                 cnt :+ i32(1)
             }
         );
@@ -1353,10 +1353,10 @@ def testTileMmaAndSoftmax(dev: Device, tag: String): Void = {
           strContains(cuWmmaSrc, "#include <mma.h>") && strContains(cuWmmaSrc, "nvcuda::wmma::mma_sync"))
 }
 
-data ClothVert : FieldElem {
+data ClothVert {
     pos: Vec3,
     vel: Vec3,
-}
+} : FieldElem
 
 def testLinalg3D(dev: Device, tag: String): Void = {
     let n = 8;
@@ -1407,7 +1407,7 @@ def testWgslAndWebGpu(): Void = {
         let ho = useWgBufF(bOut);
         let hc = useWgBufI(bCnt);
         let tid = threadId();
-        let x = hp @ tid;
+        let x = hp @@ tid;
         let clamped = selectF(x >~ 0.5, x * 2.0, x + 1.0);
         wgAtomicAddF(ho, tid % i32(16), clamped);
         wgAtomicAddI(hc, i32(0), i32(1))
@@ -1428,7 +1428,7 @@ def testWgslAndWebGpu(): Void = {
         let ho = useWgBufF(bOut);
         let sh = sharedNewF(32);
         let lid = localId();
-        sharedWriteF(sh, lid, hp @ lid);
+        sharedWriteF(sh, lid, hp @@ lid);
         barrier();
         let mx = warpReduceMax(sharedReadF(sh, lid));
         let ex = kExp(sharedReadF(sh, lid) - mx);
@@ -1449,7 +1449,7 @@ def testWgslAndWebGpu(): Void = {
         let hp = useWgBufF(bPos);
         let ho = useWgBufF(bOut);
         let tid = threadId();
-        let x = hp @ tid;
+        let x = hp @@ tid;
         kWrite(ho, tid, x * x + kSin(x))
     }) {
         Ok((fk, bk)) -> strContains(fk.wgsl, "sin(")

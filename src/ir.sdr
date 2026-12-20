@@ -18,15 +18,15 @@ use std.sha256.sha256Hex
 pub verified def f32ToBits(v: Float): Int =
     f32ToBits32(floatToF32(v))
 
-pub data ScalarTy : Eq {
+pub data ScalarTy {
     TyF32,
     TyI32,
     TyBool,
     TyF16,
     TyBF16,
-}
+} : Eq
 
-pub data UnaryOp : Eq {
+pub data UnaryOp {
     OpNeg,
     OpAbs,
     OpSqrt,
@@ -43,9 +43,9 @@ pub data UnaryOp : Eq {
     OpNot,
     OpF32ToBits,
     OpBitsToF32,
-}
+} : Eq
 
-pub data BinOp : Eq {
+pub data BinOp {
     OpAdd,
     OpSub,
     OpMul,
@@ -67,14 +67,14 @@ pub data BinOp : Eq {
     OpBitXor,
     OpShl,
     OpShr,
-}
+} : Eq
 
-pub data AtomicOp : Eq {
+pub data AtomicOp {
     AtomAdd,
     AtomMin,
     AtomMax,
     AtomOr,
-}
+} : Eq
 
 pub data RVal {
     RvScalarF32(Int),                   // bitcast<f32>(sc[slot])
@@ -138,10 +138,10 @@ pub data SharedDecl {
     len: Int,
 }
 
-pub data LaunchMode : Eq {
+pub data LaunchMode {
     LaunchElements,
     LaunchBlocks(Int),
-}
+} : Eq
 
 pub data KernelIR {
     name: String,

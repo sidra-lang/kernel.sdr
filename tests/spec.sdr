@@ -12,6 +12,8 @@ use std.result.{Result, Ok, Err}
 use std.str.{intToStr, floatToStr, strContains}
 use std.vec.{Vec, vecNew, vecPush, vecGet}
 use std.math.abs
+use sys.fs
+use sys.proc
 use kernel.device.{
     Device, Cpu, Metal, Cuda, RawBuf, rawBufNew, rawBufFromExternal, rawBufFromExternalCuda,
     rawBufExport, rawBufExportCuda, rawBufSyncToDevice, rawBufSyncToDeviceMode, rawBufHostPtr, rawBufHasHostMirror,

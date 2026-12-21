@@ -6,6 +6,7 @@ use std.result.{Result, Ok, Err}
 use std.vec.{Vec, vecNew, vecPush, vecClear, vecLen, vecGet, vecSet}
 use std.map.{Map, mapNew, mapGet, mapInsert}
 use std.str.intToStr
+use sys.proc
 use kernel.device.{Device, Cpu, Metal, Cuda, RawBuf, syncDevice, rawBufSyncToDeviceMode}
 use kernel.field.withRawBufCapture
 use kernel.metal.{metalCompileKernelOwned, metalDispatch, metalSync}

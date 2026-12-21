@@ -4,6 +4,7 @@
 //   let wx0 = 0.5 * (1.5 - fx) * (1.5 - fx);
 //   let gx  = tid / nGrid;
 
+use std.vec
 use kernel.ir.{
     KBuilder, ScalarTy, TyF32, TyI32, TyBool, TyF16, TyBF16,
     UnaryOp, OpNeg, OpAbs, OpSqrt, OpRsqrt, OpExp, OpLog, OpSin, OpCos, OpTanh, OpFloor, OpCeil, OpI2F, OpF2I, OpNot,

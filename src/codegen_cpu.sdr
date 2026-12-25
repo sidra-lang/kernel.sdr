@@ -1,6 +1,7 @@
 // Native CPU C11 Codegen + Dynamic Library Cache + Multi-Core Parallel Dispatch (`kernel.codegen_cpu`).
 // Completely decoupled from `kernel.metal`.
 
+use sys.ffi
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.vec.{Vec, vecNew, vecPush, vecClear, vecLen, vecGet}
@@ -36,8 +37,8 @@ def c_rename(oldPath: String, newPath: String): Int = i32ToInt(c_raw_rename(oldP
 
 extern ptr noalloc def c_raw_call_cpu_kernel(
     fnPtr: Ptr,
-    bufs: ScopedPtr,
-    scalars: ScopedPtr,
+    bufs: local Ptr,
+    scalars: local Ptr,
     gridX: Int32,
     gridY: Int32,
     blockSize: Int32,
@@ -46,8 +47,8 @@ extern ptr noalloc def c_raw_call_cpu_kernel(
 
 def call_cpu_kernel(
     fnPtr: Ptr,
-    bufs: ScopedPtr,
-    scalars: ScopedPtr,
+    bufs: local Ptr,
+    scalars: local Ptr,
     gridX: Int,
     gridY: Int,
     blockSize: Int,
@@ -948,24 +949,24 @@ pub def cpuDispatch(
     let nSc = vecLen(scalarBits);
     let scBytes = if (nSc > 0) nSc * 4 else 4;
     let parThreshold = if (byGroups) 4 else 1024;
-    withAlloca(bufBytes, (bufSp) ->
-        withAlloca(scBytes, (scSp) -> {
+    sys.ffi.withStack(bufBytes, (bufSp) ->
+        sys.ffi.withStack(scBytes, (scSp) -> {
             let bi = cellNew(0);
             while (cellGet(bi) < nBufs) {
                 let idx = cellGet(bi);
                 match vecGet(cpuBufs, idx) {
-                    Some(fp) -> scopedPtrWriteI64Le(bufSp, intToI64(idx * 8), fpRawI64(fp)),
+                    Some(fp) -> sys.ffi.writeI64Le(bufSp, intToI64(idx * 8), fpRawI64(fp)),
                     None -> (),
                 };
                 cellSet(bi, idx + 1)
             };
-            if (nSc == 0) scopedPtrWriteI32Le(scSp, 0, 0)
+            if (nSc == 0) sys.ffi.writeI32Le(scSp, 0, 0)
             else {
                 let si = cellNew(0);
                 while (cellGet(si) < nSc) {
                     let idx = cellGet(si);
                     match vecGet(scalarBits, idx) {
-                        Some(bits) -> scopedPtrWriteI32Le(scSp, idx * 4, bits),
+                        Some(bits) -> sys.ffi.writeI32Le(scSp, idx * 4, bits),
                         None -> (),
                     };
                     cellSet(si, idx + 1)

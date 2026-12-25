@@ -6,6 +6,7 @@
 // - `guiOpen` / `guiPresent` / `guiPoll`: zero-C native macOS window via AppKit + CoreGraphics
 //   + CALayer (`objc_msgSend`), displaying Unified Memory `Canvas` frames at 60fps.
 
+use sys.ffi
 use std.option.{Option, Some, None}
 use std.str.intToStr
 use kernel.device.{Device, rawBufSyncToHost, rawBufHostPtr}
@@ -15,7 +16,7 @@ use kernel.edsl.{
 use kernel.field.{FieldI, HandleI, field1DI, fieldZeroI, useFieldI, write1I}
 
 extern "fopen" def c_fopen(path: String, mode: String): Option Ptr
-extern "fwrite" def c_fwrite(buf: ScopedPtr, size: Int64, count: Int64, fp: Ptr): Int64
+extern "fwrite" def c_fwrite(buf: local Ptr, size: Int64, count: Int64, fp: Ptr): Int64
 extern "fclose" def c_raw_fclose(fp: Ptr): Int32
 def c_fclose(fp: Ptr): Int = i32ToInt(c_raw_fclose(fp))
 
@@ -99,10 +100,10 @@ pub def canvasSavePpm(c: Canvas, path: String): Bool = {
         Some(fp) -> {
             let hdr = "P6\n" + intToStr(c.width) + " " + intToStr(c.height) + "\n255\n";
             let hdrLen = strLen(hdr);
-            withAlloca(64, (hSp) -> {
+            sys.ffi.withStack(64, (hSp) -> {
                 let hi = cellNew(0);
                 while (cellGet(hi) < hdrLen) {
-                    scopedPtrSetByte(hSp, cellGet(hi), safeStrByteAt(hdr, cellGet(hi)));
+                    sys.ffi.setByte(hSp, cellGet(hi), safeStrByteAt(hdr, cellGet(hi)));
                     cellSet(hi, cellGet(hi) + 1)
                 };
                 let _ = c_fwrite(hSp, intToI64(1), intToI64(hdrLen), fp);
@@ -115,11 +116,11 @@ pub def canvasSavePpm(c: Canvas, path: String): Bool = {
                     let i = cellNew(0);
                     while (cellGet(i) < nPx) {
                         let idx = cellGet(i);
-                        let px = scopedPtrReadI32Le(srcSp, idx * 4);
+                        let px = sys.ffi.readI32Le(srcSp, idx * 4);
                         let o = idx * 3;
-                        scopedPtrSetByte(dstSp, o,     px & 255);
-                        scopedPtrSetByte(dstSp, o + 1, (px >> 8) & 255);
-                        scopedPtrSetByte(dstSp, o + 2, (px >> 16) & 255);
+                        sys.ffi.setByte(dstSp, o,     px & 255);
+                        sys.ffi.setByte(dstSp, o + 1, (px >> 8) & 255);
+                        sys.ffi.setByte(dstSp, o + 2, (px >> 16) & 255);
                         cellSet(i, idx + 1)
                     };
                     let _ = c_fwrite(dstSp, intToI64(1), intToI64(nPx * 3), fp);
@@ -159,7 +160,7 @@ extern "objc_msgSend" def g_raw_msg4_next_event(
 
 extern "CGColorSpaceCreateDeviceRGB" def c_cg_rgb(): Ptr
 extern "CGColorSpaceRelease" def c_cg_cs_release(cs: Ptr): Void
-extern "CGDataProviderCreateWithData" def c_cg_provider(info: Option Ptr, buf: ScopedPtr, size: Int64, releaseCb: Option Ptr): Ptr
+extern "CGDataProviderCreateWithData" def c_cg_provider(info: Option Ptr, buf: local Ptr, size: Int64, releaseCb: Option Ptr): Ptr
 extern "CGDataProviderRelease" def c_cg_provider_release(p: Ptr): Void
 extern "CGImageCreate" def c_raw_cg_image_create(
     w: Int64, h: Int64, bpc: Int64, bpp: Int64, bpr: Int64,

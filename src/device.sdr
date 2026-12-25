@@ -1,5 +1,6 @@
 // Compute Device, Unified/CUDA Lazy-Sync Buffer, External Zero-Copy Bridge & FP16/BF16 Packing (`kernel.device`).
 
+use sys.ffi
 use std.generic
 use std.option.{Option, Some, None}
 use kernel.grid.{safeBufCount as gridSafeBufCount, calcNumBlocks as gridCalcNumBlocks}
@@ -12,15 +13,15 @@ pub def fpRawI64(fp: ForeignPtr): Int64 = c_fp_raw_i64(fp)
 
 // Lossless IEEE-754 float32 <-> 32-bit int bitcast via stack alloca (zero C glue).
 pub def f32ToBits(v: Float): Int =
-    withAlloca(4, (sp) -> {
-        scopedPtrWriteF32Le(sp, 0, floatToF32(v));
-        scopedPtrReadI32Le(sp, 0)
+    sys.ffi.withStack(4, (sp) -> {
+        sys.ffi.writeF32Le(sp, 0, floatToF32(v));
+        sys.ffi.readI32Le(sp, 0)
     })
 
 pub def bitsToF32(bits: Int): Float =
-    withAlloca(4, (sp) -> {
-        scopedPtrWriteI32Le(sp, 0, bits);
-        f32ToFloat(scopedPtrReadF32Le(sp, 0))
+    sys.ffi.withStack(4, (sp) -> {
+        sys.ffi.writeI32Le(sp, 0, bits);
+        f32ToFloat(sys.ffi.readF32Le(sp, 0))
     })
 
 // Portable BF16 <-> Float conversion (round-to-nearest-even truncation of f32 upper 16 bits)
@@ -293,7 +294,7 @@ pub def rawBufZero(buf: RawBuf): Void = {
         withForeignPtr(hostFp, (sp) -> {
             let i = cellNew(0);
             while (cellGet(i) < totalBytes) {
-                scopedPtrSetByte(sp, cellGet(i), 0);
+                sys.ffi.setByte(sp, cellGet(i), 0);
                 cellSet(i, cellGet(i) + 1)
             }
         })
@@ -306,31 +307,31 @@ pub def rawBufZero(buf: RawBuf): Void = {
 
 pub def rawBufGetF32(buf: RawBuf, idx: Int): Float = {
     let hostFp = rawBufHostPtr(buf);
-    withForeignPtr(hostFp, (sp) -> f32ToFloat(scopedPtrReadF32Le(sp, idx * 4)))
+    withForeignPtr(hostFp, (sp) -> f32ToFloat(sys.ffi.readF32Le(sp, idx * 4)))
 }
 
 pub def rawBufSetF32(buf: RawBuf, idx: Int, val: Float): Void = {
     let hostFp = rawBufHostPtr(buf);
-    withForeignPtr(hostFp, (sp) -> scopedPtrWriteF32Le(sp, idx * 4, floatToF32(val)));
+    withForeignPtr(hostFp, (sp) -> sys.ffi.writeF32Le(sp, idx * 4, floatToF32(val)));
     match buf.dev { Cuda(_) -> cellSet(buf.hostDirty, true), _ -> () }
 }
 
 pub def rawBufGetI32(buf: RawBuf, idx: Int): Int = {
     let hostFp = rawBufHostPtr(buf);
-    withForeignPtr(hostFp, (sp) -> scopedPtrReadI32Le(sp, idx * 4))
+    withForeignPtr(hostFp, (sp) -> sys.ffi.readI32Le(sp, idx * 4))
 }
 
 pub def rawBufSetI32(buf: RawBuf, idx: Int, val: Int): Void = {
     let hostFp = rawBufHostPtr(buf);
-    withForeignPtr(hostFp, (sp) -> scopedPtrWriteI32Le(sp, idx * 4, val));
+    withForeignPtr(hostFp, (sp) -> sys.ffi.writeI32Le(sp, idx * 4, val));
     match buf.dev { Cuda(_) -> cellSet(buf.hostDirty, true), _ -> () }
 }
 
 pub def rawBufGetU16(buf: RawBuf, idx: Int): Int = {
     let hostFp = rawBufHostPtr(buf);
     withForeignPtr(hostFp, (sp) -> {
-        let lo = scopedPtrByteAt(sp, idx * 2) & 255;
-        let hi = scopedPtrByteAt(sp, idx * 2 + 1) & 255;
+        let lo = sys.ffi.byteAt(sp, idx * 2) & 255;
+        let hi = sys.ffi.byteAt(sp, idx * 2 + 1) & 255;
         lo | (hi << 8)
     })
 }
@@ -338,8 +339,8 @@ pub def rawBufGetU16(buf: RawBuf, idx: Int): Int = {
 pub def rawBufSetU16(buf: RawBuf, idx: Int, bits16: Int): Void = {
     let hostFp = rawBufHostPtr(buf);
     withForeignPtr(hostFp, (sp) -> {
-        scopedPtrSetByte(sp, idx * 2, bits16 & 255);
-        scopedPtrSetByte(sp, idx * 2 + 1, (bits16 >>> 8) & 255)
+        sys.ffi.setByte(sp, idx * 2, bits16 & 255);
+        sys.ffi.setByte(sp, idx * 2 + 1, (bits16 >>> 8) & 255)
     });
     match buf.dev { Cuda(_) -> cellSet(buf.hostDirty, true), _ -> () }
 }

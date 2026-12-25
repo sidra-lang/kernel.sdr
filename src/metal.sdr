@@ -1,6 +1,7 @@
 // Pure-Sidra Apple Metal compute runtime (`kernel.metal`).
 // ZERO lines of C/ObjC on macOS: talks directly to Metal via ARM64 `objc_msgSend`.
 
+use sys.ffi
 use std.option.{Option, Some, None}
 use std.vec.{Vec, vecNew, vecPush, vecClear, vecLen, vecGet}
 use sys.ffi.dlSymDefault
@@ -22,10 +23,10 @@ extern "objc_msgSend" def msg1_v_p(obj: Ptr, sel: Ptr, a: Ptr): Void
 extern "objc_msgSend" def msg1_str(obj: Ptr, sel: Ptr, s: String): Ptr
 extern "objc_msgSend" def msg2_i64(obj: Ptr, sel: Ptr, a: Int64, b: Int64): Ptr
 extern "objc_msgSend" def msg2_po_opt(obj: Ptr, sel: Ptr, a: Ptr, b: Option Ptr): Option Ptr
-extern "objc_msgSend" def msg3_pop_opt(obj: Ptr, sel: Ptr, a: Ptr, b: Option Ptr, c: ScopedPtr): Option Ptr
+extern "objc_msgSend" def msg3_pop_opt(obj: Ptr, sel: Ptr, a: Ptr, b: Option Ptr, c: local Ptr): Option Ptr
 extern "objc_msgSend" def msg3_v_pi64i64(obj: Ptr, sel: Ptr, a: Option Ptr, b: Int64, c: Int64): Void
-extern "objc_msgSend" def msg3_v_spi64i64(obj: Ptr, sel: Ptr, a: ScopedPtr, b: Int64, c: Int64): Void
-extern "objc_msgSend" def msg2_v_spsp(obj: Ptr, sel: Ptr, a: ScopedPtr, b: ScopedPtr): Void
+extern "objc_msgSend" def msg3_v_spi64i64(obj: Ptr, sel: Ptr, a: local Ptr, b: Int64, c: Int64): Void
+extern "objc_msgSend" def msg2_v_spsp(obj: Ptr, sel: Ptr, a: local Ptr, b: local Ptr): Void
 
 data MetalCtx {
     device: Ptr,
@@ -228,11 +229,11 @@ pub def metalCompileKernel(src: String, fnName: String): Option Ptr = match getM
     Some(ctx) -> {
         let pool = c_pool_push();
         let srcNs = nsString(src);
-        let res = withAlloca(8, (errSp) -> {
-            scopedPtrWriteI64Le(errSp, intToI64(0), intToI64(0));
+        let res = sys.ffi.withStack(8, (errSp) -> {
+            sys.ffi.writeI64Le(errSp, intToI64(0), intToI64(0));
             match msg3_pop_opt(ctx.device, c_sel("newLibraryWithSource:options:error:"), srcNs, None, errSp) {
                 None -> {
-                    let errI64 = scopedPtrReadI64Le(errSp, intToI64(0));
+                    let errI64 = sys.ffi.readI64Le(errSp, intToI64(0));
                     if (errI64 != intToI64(0)) {
                         printLn("[kernel.metal] MSL compilation failed for " + fnName)
                     } else ();
@@ -276,28 +277,28 @@ pub def metalCompileKernelOwned(src: String, fnName: String): Option (Ptr, Forei
 
 def dispatchThreads1d(enc: Ptr, totalThreads: Int, tgSize: Int): Void = {
     let tg = if (totalThreads < tgSize) (if (totalThreads > 0) totalThreads else 1) else tgSize;
-    withAlloca(24, (gridSz) ->
-        withAlloca(24, (tgSz) -> {
-            scopedPtrWriteI64Le(gridSz, intToI64(0), intToI64(totalThreads));
-            scopedPtrWriteI64Le(gridSz, intToI64(8), intToI64(1));
-            scopedPtrWriteI64Le(gridSz, intToI64(16), intToI64(1));
-            scopedPtrWriteI64Le(tgSz, intToI64(0), intToI64(tg));
-            scopedPtrWriteI64Le(tgSz, intToI64(8), intToI64(1));
-            scopedPtrWriteI64Le(tgSz, intToI64(16), intToI64(1));
+    sys.ffi.withStack(24, (gridSz) ->
+        sys.ffi.withStack(24, (tgSz) -> {
+            sys.ffi.writeI64Le(gridSz, intToI64(0), intToI64(totalThreads));
+            sys.ffi.writeI64Le(gridSz, intToI64(8), intToI64(1));
+            sys.ffi.writeI64Le(gridSz, intToI64(16), intToI64(1));
+            sys.ffi.writeI64Le(tgSz, intToI64(0), intToI64(tg));
+            sys.ffi.writeI64Le(tgSz, intToI64(8), intToI64(1));
+            sys.ffi.writeI64Le(tgSz, intToI64(16), intToI64(1));
             msg2_v_spsp(enc, c_sel("dispatchThreads:threadsPerThreadgroup:"), gridSz, tgSz)
         })
     )
 }
 
 def dispatchGroups2d(enc: Ptr, nGroupsX: Int, nGroupsY: Int, tgSize: Int): Void =
-    withAlloca(24, (gridSz) ->
-        withAlloca(24, (tgSz) -> {
-            scopedPtrWriteI64Le(gridSz, intToI64(0), intToI64(safeBufCount(nGroupsX)));
-            scopedPtrWriteI64Le(gridSz, intToI64(8), intToI64(safeBufCount(nGroupsY)));
-            scopedPtrWriteI64Le(gridSz, intToI64(16), intToI64(1));
-            scopedPtrWriteI64Le(tgSz, intToI64(0), intToI64(tgSize));
-            scopedPtrWriteI64Le(tgSz, intToI64(8), intToI64(1));
-            scopedPtrWriteI64Le(tgSz, intToI64(16), intToI64(1));
+    sys.ffi.withStack(24, (gridSz) ->
+        sys.ffi.withStack(24, (tgSz) -> {
+            sys.ffi.writeI64Le(gridSz, intToI64(0), intToI64(safeBufCount(nGroupsX)));
+            sys.ffi.writeI64Le(gridSz, intToI64(8), intToI64(safeBufCount(nGroupsY)));
+            sys.ffi.writeI64Le(gridSz, intToI64(16), intToI64(1));
+            sys.ffi.writeI64Le(tgSz, intToI64(0), intToI64(tgSize));
+            sys.ffi.writeI64Le(tgSz, intToI64(8), intToI64(1));
+            sys.ffi.writeI64Le(tgSz, intToI64(16), intToI64(1));
             msg2_v_spsp(enc, c_sel("dispatchThreadgroups:threadsPerThreadgroup:"), gridSz, tgSz)
         })
     )
@@ -338,14 +339,14 @@ pub def metalDispatch(
 
         let nSc = vecLen(scalarBits);
         let scBytes = safeBufCount(nSc) * 4;
-        withAlloca(scBytes, (scSp) -> {
-            if (nSc == 0) scopedPtrWriteI32Le(scSp, 0, 0)
+        sys.ffi.withStack(scBytes, (scSp) -> {
+            if (nSc == 0) sys.ffi.writeI32Le(scSp, 0, 0)
             else {
                 let si = cellNew(0);
                 while (cellGet(si) < nSc) {
                     let idx = cellGet(si);
                     match vecGet(scalarBits, idx) {
-                        Some(bits) -> scopedPtrWriteI32Le(scSp, idx * 4, bits),
+                        Some(bits) -> sys.ffi.writeI32Le(scSp, idx * 4, bits),
                         None -> (),
                     };
                     cellSet(si, idx + 1)
@@ -354,11 +355,11 @@ pub def metalDispatch(
             msg3_v_spi64i64(enc, selBytes, scSp, intToI64(scBytes), intToI64(nBufs))
         });
 
-        withAlloca(16, (dimSp) -> {
-            scopedPtrWriteI32Le(dimSp, 0, gridX);
-            scopedPtrWriteI32Le(dimSp, 4, blockSize);
-            scopedPtrWriteI32Le(dimSp, 8, gridY);
-            scopedPtrWriteI32Le(dimSp, 12, 1);
+        sys.ffi.withStack(16, (dimSp) -> {
+            sys.ffi.writeI32Le(dimSp, 0, gridX);
+            sys.ffi.writeI32Le(dimSp, 4, blockSize);
+            sys.ffi.writeI32Le(dimSp, 8, gridY);
+            sys.ffi.writeI32Le(dimSp, 12, 1);
             msg3_v_spi64i64(enc, selBytes, dimSp, intToI64(16), intToI64(nBufs + 1))
         });
 

@@ -3,6 +3,7 @@
 // Supports per-device primary contexts (sharing exact context & stream 0 with libcudart/cuBLAS),
 // GC-owned VRAM allocations (finalized via `cuMemFree_v2`), module unloading, and full NVRTC -> PTX dispatch.
 
+use sys.ffi
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.vec.{Vec, vecLen, vecGet}
@@ -12,58 +13,58 @@ use sys.ffi.{dlOpen, dlSym}
 use kernel.grid.{safeBufCount, calcNumBlocks}
 
 extern noalloc "gc_foreign_ptr_get" def cu_fp_raw_i64(fp: ForeignPtr): Int64
-extern noalloc "memmove" def c_u64_to_ptr(dst: Int64, src: ScopedPtr, n: Int64): Ptr
+extern noalloc "memmove" def c_u64_to_ptr(dst: Int64, src: local Ptr, n: Int64): Ptr
 
 // CUDA Driver API (all opaque handles passed as 64-bit Int64 / Ptr per LP64 C ABI)
 extern ptr def cu_raw_init(fp: Ptr, flags: Int32): Int32
-extern ptr def cu_raw_dev_get(fp: Ptr, outDev: ScopedPtr, ordinal: Int32): Int32
-extern ptr def cu_raw_primary_ctx_retain(fp: Ptr, outCtx: ScopedPtr, dev: Int32): Int32
+extern ptr def cu_raw_dev_get(fp: Ptr, outDev: local Ptr, ordinal: Int32): Int32
+extern ptr def cu_raw_primary_ctx_retain(fp: Ptr, outCtx: local Ptr, dev: Int32): Int32
 extern ptr def cu_raw_ctx_set_current(fp: Ptr, ctx: Int64): Int32
-extern ptr def cu_raw_ctx_create(fp: Ptr, outCtx: ScopedPtr, flags: Int32, dev: Int32): Int32
+extern ptr def cu_raw_ctx_create(fp: Ptr, outCtx: local Ptr, flags: Int32, dev: Int32): Int32
 extern ptr def cu_raw_ctx_sync(fp: Ptr): Int32
-extern ptr def cu_raw_mem_alloc(fp: Ptr, outDevPtr: ScopedPtr, nbytes: Int64): Int32
+extern ptr def cu_raw_mem_alloc(fp: Ptr, outDevPtr: local Ptr, nbytes: Int64): Int32
 extern ptr def cu_raw_mem_free(fp: Ptr, devPtr: Int64): Int32
-extern ptr def cu_raw_memcpy_h2d(fp: Ptr, dstDev: Int64, srcHost: ScopedPtr, nbytes: Int64): Int32
-extern ptr def cu_raw_memcpy_d2h(fp: Ptr, dstHost: ScopedPtr, srcDev: Int64, nbytes: Int64): Int32
-extern ptr def cu_raw_mod_load_data(fp: Ptr, outMod: ScopedPtr, ptx: ScopedPtr): Int32
+extern ptr def cu_raw_memcpy_h2d(fp: Ptr, dstDev: Int64, srcHost: local Ptr, nbytes: Int64): Int32
+extern ptr def cu_raw_memcpy_d2h(fp: Ptr, dstHost: local Ptr, srcDev: Int64, nbytes: Int64): Int32
+extern ptr def cu_raw_mod_load_data(fp: Ptr, outMod: local Ptr, ptx: local Ptr): Int32
 extern ptr def cu_raw_mod_unload(fp: Ptr, modH: Int64): Int32
-extern ptr def cu_raw_mod_get_fn(fp: Ptr, outFn: ScopedPtr, modH: Int64, name: String): Int32
+extern ptr def cu_raw_mod_get_fn(fp: Ptr, outFn: local Ptr, modH: Int64, name: String): Int32
 extern ptr noalloc def cu_raw_launch_kernel(
     fp: Ptr, cuFn: Int64,
     gx: Int32, gy: Int32, gz: Int32,
     bx: Int32, by: Int32, bz: Int32,
     sharedBytes: Int32, stream: Option Ptr,
-    kernelParams: ScopedPtr, extra: Option Ptr
+    kernelParams: local Ptr, extra: Option Ptr
 ): Int32
 
 // NVRTC Runtime Compilation API
-extern ptr def nvrtc_raw_create(fp: Ptr, outProg: ScopedPtr, src: String, name: String, nHdr: Int32, hdrs: Option Ptr, incNames: Option Ptr): Int32
+extern ptr def nvrtc_raw_create(fp: Ptr, outProg: local Ptr, src: String, name: String, nHdr: Int32, hdrs: Option Ptr, incNames: Option Ptr): Int32
 extern ptr def nvrtc_raw_compile(fp: Ptr, prog: Int64, nOpts: Int32, opts: Option Ptr): Int32
-extern ptr def nvrtc_raw_log_size(fp: Ptr, prog: Int64, outSz: ScopedPtr): Int32
-extern ptr def nvrtc_raw_get_log(fp: Ptr, prog: Int64, dst: ScopedPtr): Int32
-extern ptr def nvrtc_raw_ptx_size(fp: Ptr, prog: Int64, outSz: ScopedPtr): Int32
-extern ptr def nvrtc_raw_get_ptx(fp: Ptr, prog: Int64, dst: ScopedPtr): Int32
-extern ptr def nvrtc_raw_destroy(fp: Ptr, progPtr: ScopedPtr): Int32
+extern ptr def nvrtc_raw_log_size(fp: Ptr, prog: Int64, outSz: local Ptr): Int32
+extern ptr def nvrtc_raw_get_log(fp: Ptr, prog: Int64, dst: local Ptr): Int32
+extern ptr def nvrtc_raw_ptx_size(fp: Ptr, prog: Int64, outSz: local Ptr): Int32
+extern ptr def nvrtc_raw_get_ptx(fp: Ptr, prog: Int64, dst: local Ptr): Int32
+extern ptr def nvrtc_raw_destroy(fp: Ptr, progPtr: local Ptr): Int32
 
 def cu_init(fp: Ptr, flags: Int): Int = i32ToInt(cu_raw_init(fp, intToI32(flags)))
-def cu_dev_get(fp: Ptr, outDev: ScopedPtr, ordinal: Int): Int = i32ToInt(cu_raw_dev_get(fp, outDev, intToI32(ordinal)))
-def cu_primary_ctx_retain(fp: Ptr, outCtx: ScopedPtr, dev: Int): Int = i32ToInt(cu_raw_primary_ctx_retain(fp, outCtx, intToI32(dev)))
+def cu_dev_get(fp: Ptr, outDev: local Ptr, ordinal: Int): Int = i32ToInt(cu_raw_dev_get(fp, outDev, intToI32(ordinal)))
+def cu_primary_ctx_retain(fp: Ptr, outCtx: local Ptr, dev: Int): Int = i32ToInt(cu_raw_primary_ctx_retain(fp, outCtx, intToI32(dev)))
 def cu_ctx_set_current(fp: Ptr, ctx: Int64): Int = i32ToInt(cu_raw_ctx_set_current(fp, ctx))
-def cu_ctx_create(fp: Ptr, outCtx: ScopedPtr, flags: Int, dev: Int): Int = i32ToInt(cu_raw_ctx_create(fp, outCtx, intToI32(flags), intToI32(dev)))
+def cu_ctx_create(fp: Ptr, outCtx: local Ptr, flags: Int, dev: Int): Int = i32ToInt(cu_raw_ctx_create(fp, outCtx, intToI32(flags), intToI32(dev)))
 def cu_ctx_sync(fp: Ptr): Int = i32ToInt(cu_raw_ctx_sync(fp))
-def cu_mem_alloc(fp: Ptr, outDevPtr: ScopedPtr, nbytes: Int64): Int = i32ToInt(cu_raw_mem_alloc(fp, outDevPtr, nbytes))
+def cu_mem_alloc(fp: Ptr, outDevPtr: local Ptr, nbytes: Int64): Int = i32ToInt(cu_raw_mem_alloc(fp, outDevPtr, nbytes))
 def cu_mem_free(fp: Ptr, devPtr: Int64): Int = i32ToInt(cu_raw_mem_free(fp, devPtr))
-def cu_memcpy_h2d(fp: Ptr, dstDev: Int64, srcHost: ScopedPtr, nbytes: Int64): Int = i32ToInt(cu_raw_memcpy_h2d(fp, dstDev, srcHost, nbytes))
-def cu_memcpy_d2h(fp: Ptr, dstHost: ScopedPtr, srcDev: Int64, nbytes: Int64): Int = i32ToInt(cu_raw_memcpy_d2h(fp, dstHost, srcDev, nbytes))
-def cu_mod_load_data(fp: Ptr, outMod: ScopedPtr, ptx: ScopedPtr): Int = i32ToInt(cu_raw_mod_load_data(fp, outMod, ptx))
+def cu_memcpy_h2d(fp: Ptr, dstDev: Int64, srcHost: local Ptr, nbytes: Int64): Int = i32ToInt(cu_raw_memcpy_h2d(fp, dstDev, srcHost, nbytes))
+def cu_memcpy_d2h(fp: Ptr, dstHost: local Ptr, srcDev: Int64, nbytes: Int64): Int = i32ToInt(cu_raw_memcpy_d2h(fp, dstHost, srcDev, nbytes))
+def cu_mod_load_data(fp: Ptr, outMod: local Ptr, ptx: local Ptr): Int = i32ToInt(cu_raw_mod_load_data(fp, outMod, ptx))
 def cu_mod_unload(fp: Ptr, modH: Int64): Int = i32ToInt(cu_raw_mod_unload(fp, modH))
-def cu_mod_get_fn(fp: Ptr, outFn: ScopedPtr, modH: Int64, name: String): Int = i32ToInt(cu_raw_mod_get_fn(fp, outFn, modH, name))
+def cu_mod_get_fn(fp: Ptr, outFn: local Ptr, modH: Int64, name: String): Int = i32ToInt(cu_raw_mod_get_fn(fp, outFn, modH, name))
 def cu_launch_kernel(
     fp: Ptr, cuFn: Int64,
     gx: Int, gy: Int, gz: Int,
     bx: Int, by: Int, bz: Int,
     sharedBytes: Int, stream: Option Ptr,
-    kernelParams: ScopedPtr, extra: Option Ptr
+    kernelParams: local Ptr, extra: Option Ptr
 ): Int = i32ToInt(cu_raw_launch_kernel(
     fp, cuFn,
     intToI32(gx), intToI32(gy), intToI32(gz),
@@ -72,15 +73,15 @@ def cu_launch_kernel(
     kernelParams, extra
 ))
 
-def nvrtc_create(fp: Ptr, outProg: ScopedPtr, src: String, name: String, nHdr: Int, hdrs: Option Ptr, incNames: Option Ptr): Int =
+def nvrtc_create(fp: Ptr, outProg: local Ptr, src: String, name: String, nHdr: Int, hdrs: Option Ptr, incNames: Option Ptr): Int =
     i32ToInt(nvrtc_raw_create(fp, outProg, src, name, intToI32(nHdr), hdrs, incNames))
 def nvrtc_compile(fp: Ptr, prog: Int64, nOpts: Int, opts: Option Ptr): Int =
     i32ToInt(nvrtc_raw_compile(fp, prog, intToI32(nOpts), opts))
-def nvrtc_log_size(fp: Ptr, prog: Int64, outSz: ScopedPtr): Int = i32ToInt(nvrtc_raw_log_size(fp, prog, outSz))
-def nvrtc_get_log(fp: Ptr, prog: Int64, dst: ScopedPtr): Int = i32ToInt(nvrtc_raw_get_log(fp, prog, dst))
-def nvrtc_ptx_size(fp: Ptr, prog: Int64, outSz: ScopedPtr): Int = i32ToInt(nvrtc_raw_ptx_size(fp, prog, outSz))
-def nvrtc_get_ptx(fp: Ptr, prog: Int64, dst: ScopedPtr): Int = i32ToInt(nvrtc_raw_get_ptx(fp, prog, dst))
-def nvrtc_destroy(fp: Ptr, progPtr: ScopedPtr): Int = i32ToInt(nvrtc_raw_destroy(fp, progPtr))
+def nvrtc_log_size(fp: Ptr, prog: Int64, outSz: local Ptr): Int = i32ToInt(nvrtc_raw_log_size(fp, prog, outSz))
+def nvrtc_get_log(fp: Ptr, prog: Int64, dst: local Ptr): Int = i32ToInt(nvrtc_raw_get_log(fp, prog, dst))
+def nvrtc_ptx_size(fp: Ptr, prog: Int64, outSz: local Ptr): Int = i32ToInt(nvrtc_raw_ptx_size(fp, prog, outSz))
+def nvrtc_get_ptx(fp: Ptr, prog: Int64, dst: local Ptr): Int = i32ToInt(nvrtc_raw_get_ptx(fp, prog, dst))
+def nvrtc_destroy(fp: Ptr, progPtr: local Ptr): Int = i32ToInt(nvrtc_raw_destroy(fp, progPtr))
 
 data CudaLibs {
     cuDevGet: Ptr,
@@ -230,23 +231,23 @@ def getCudaCtxFor(devId: Int): Option CudaCtx = {
         None -> match getCudaLibs() {
             None -> None,
             Some(libs) -> {
-                let ctxH = withAlloca(16, (sp) -> {
-                    scopedPtrWriteI64Le(sp, intToI64(8), intToI64(0));
+                let ctxH = sys.ffi.withStack(16, (sp) -> {
+                    sys.ffi.writeI64Le(sp, intToI64(8), intToI64(0));
                     let rc1 = cu_dev_get(libs.cuDevGet, sp, devId);
                     if (rc1 != 0) intToI64(0)
                     else {
-                        let devOrd = scopedPtrReadI32Le(sp, 0);
+                        let devOrd = sys.ffi.readI32Le(sp, 0);
                         match (libs.cuPrimaryRetain, libs.cuCtxSetCur) {
                             (Some(fnRetain), Some(fnSetCur)) -> {
-                                let rcP = cu_primary_ctx_retain(fnRetain, scopedPtrOffset(sp, 8), devOrd);
+                                let rcP = cu_primary_ctx_retain(fnRetain, sys.ffi.offset(sp, 8), devOrd);
                                 if (rcP == 0) {
-                                    let h = scopedPtrReadI64Le(sp, intToI64(8));
+                                    let h = sys.ffi.readI64Le(sp, intToI64(8));
                                     if (cu_ctx_set_current(fnSetCur, h) == 0) h else intToI64(0)
                                 } else intToI64(0)
                             },
                             _ -> {
-                                if (cu_ctx_create(libs.cuCtxCreate, scopedPtrOffset(sp, 8), 0, devOrd) == 0)
-                                    scopedPtrReadI64Le(sp, intToI64(8))
+                                if (cu_ctx_create(libs.cuCtxCreate, sys.ffi.offset(sp, 8), 0, devOrd) == 0)
+                                    sys.ffi.readI64Le(sp, intToI64(8))
                                 else intToI64(0)
                             },
                         }
@@ -290,13 +291,13 @@ pub def cudaSync(): Void = cudaSyncDev(0)
 // Allocate owned CUDA device memory with a GC finalizer (`cuMemFree_v2`).
 pub def cudaAllocDeviceOwned(devId: Int, nbytes: Int64): (Int64, Option ForeignPtr) = match getCudaCtxFor(devId) {
     None -> (intToI64(0), None),
-    Some(ctx) -> withAlloca(8, (sp) -> {
-        scopedPtrWriteI64Le(sp, intToI64(0), intToI64(0));
+    Some(ctx) -> sys.ffi.withStack(8, (sp) -> {
+        sys.ffi.writeI64Le(sp, intToI64(0), intToI64(0));
         let sz = if (nbytes > intToI64(0)) nbytes else intToI64(64);
         let rc = cu_mem_alloc(ctx.libs.cuMemAlloc, sp, sz);
         if (rc != 0) (intToI64(0), None)
         else {
-            let cuPtr = scopedPtrReadI64Le(sp, intToI64(0));
+            let cuPtr = sys.ffi.readI64Le(sp, intToI64(0));
             if (cuPtr == intToI64(0)) (intToI64(0), None)
             else {
                 let rawP = c_u64_to_ptr(cuPtr, sp, intToI64(0));
@@ -339,18 +340,18 @@ pub def cudaCopyD2H(dstHost: ForeignPtr, srcDev: Int64, nbytes: Int64): Void =
 // Compile CUDA C source -> PTX via NVRTC -> load CUmodule -> return (CUmodule, CUfunction).
 pub def cudaCompileKernelOwned(devId: Int, src: String, fnName: String): (Int64, Int64) = match getCudaCtxFor(devId) {
     None -> (intToI64(0), intToI64(0)),
-    Some(ctx) -> withAlloca(32, (sp) -> {
-        scopedPtrWriteI64Le(sp, intToI64(0), intToI64(0));
+    Some(ctx) -> sys.ffi.withStack(32, (sp) -> {
+        sys.ffi.writeI64Le(sp, intToI64(0), intToI64(0));
         let rc0 = nvrtc_create(ctx.libs.nvCreate, sp, src, "kernel.cu", 0, None, None);
         if (rc0 != 0) {
             printLn("[kernel.cuda] nvrtcCreateProgram failed: rc=" + intToStr(rc0));
             (intToI64(0), intToI64(0))
         } else {
-            let prog = scopedPtrReadI64Le(sp, intToI64(0));
+            let prog = sys.ffi.readI64Le(sp, intToI64(0));
             let rc1 = nvrtc_compile(ctx.libs.nvCompile, prog, 0, None);
             if (rc1 != 0) {
-                let _ = nvrtc_log_size(ctx.libs.nvLogSize, prog, scopedPtrOffset(sp, 8));
-                let logSz = scopedPtrReadI64Le(sp, intToI64(8));
+                let _ = nvrtc_log_size(ctx.libs.nvLogSize, prog, sys.ffi.offset(sp, 8));
+                let logSz = sys.ffi.readI64Le(sp, intToI64(8));
                 if (logSz > intToI64(1)) {
                     let logBuf = foreignPtrAlloc(logSz + intToI64(1));
                     withForeignPtr(logBuf, (lsp) -> {
@@ -364,18 +365,18 @@ pub def cudaCompileKernelOwned(devId: Int, src: String, fnName: String): (Int64,
                 let _ = nvrtc_destroy(ctx.libs.nvDestroy, sp);
                 (intToI64(0), intToI64(0))
             } else {
-                let _ = nvrtc_ptx_size(ctx.libs.nvPtxSize, prog, scopedPtrOffset(sp, 8));
-                let ptxSz = scopedPtrReadI64Le(sp, intToI64(8));
+                let _ = nvrtc_ptx_size(ctx.libs.nvPtxSize, prog, sys.ffi.offset(sp, 8));
+                let ptxSz = sys.ffi.readI64Le(sp, intToI64(8));
                 let ptxBuf = foreignPtrAlloc(ptxSz + intToI64(1));
                 let pair = withForeignPtr(ptxBuf, (psp) -> {
                     let _ = nvrtc_get_ptx(ctx.libs.nvGetPtx, prog, psp);
-                    let rc2 = cu_mod_load_data(ctx.libs.cuModLoad, scopedPtrOffset(sp, 16), psp);
+                    let rc2 = cu_mod_load_data(ctx.libs.cuModLoad, sys.ffi.offset(sp, 16), psp);
                     if (rc2 != 0) {
                         printLn("[kernel.cuda] cuModuleLoadData failed: rc=" + intToStr(rc2));
                         (intToI64(0), intToI64(0))
                     } else {
-                        let modH = scopedPtrReadI64Le(sp, intToI64(16));
-                        let rc3 = cu_mod_get_fn(ctx.libs.cuModGetFn, scopedPtrOffset(sp, 24), modH, fnName);
+                        let modH = sys.ffi.readI64Le(sp, intToI64(16));
+                        let rc3 = cu_mod_get_fn(ctx.libs.cuModGetFn, sys.ffi.offset(sp, 24), modH, fnName);
                         if (rc3 != 0) {
                             printLn("[kernel.cuda] cuModuleGetFunction(" + fnName + ") failed: rc=" + intToStr(rc3));
                             match ctx.libs.cuModUnload {
@@ -383,7 +384,7 @@ pub def cudaCompileKernelOwned(devId: Int, src: String, fnName: String): (Int64,
                                 None -> (),
                             };
                             (intToI64(0), intToI64(0))
-                        } else (modH, scopedPtrReadI64Le(sp, intToI64(24)))
+                        } else (modH, sys.ffi.readI64Le(sp, intToI64(24)))
                     }
                 });
                 let _ = nvrtc_destroy(ctx.libs.nvDestroy, sp);
@@ -414,9 +415,9 @@ def ensureScalarDevBuf(ctx: CudaCtx, needBytes: Int64): Int64 =
         let old = cellGet(ctx.scDevPtr);
         if (old != intToI64(0)) { let _ = cu_mem_free(ctx.libs.cuMemFree, old); () } else ();
         let allocSz = if (needBytes > intToI64(256)) needBytes else intToI64(256);
-        let ptr = withAlloca(8, (sp) -> {
-            scopedPtrWriteI64Le(sp, intToI64(0), intToI64(0));
-            if (cu_mem_alloc(ctx.libs.cuMemAlloc, sp, allocSz) == 0) scopedPtrReadI64Le(sp, intToI64(0))
+        let ptr = sys.ffi.withStack(8, (sp) -> {
+            sys.ffi.writeI64Le(sp, intToI64(0), intToI64(0));
+            if (cu_mem_alloc(ctx.libs.cuMemAlloc, sp, allocSz) == 0) sys.ffi.readI64Le(sp, intToI64(0))
             else intToI64(0)
         });
         cellSet(ctx.scDevPtr, ptr);
@@ -472,7 +473,7 @@ pub def cudaDispatchDev(
                 while (cellGet(si) < nSc) {
                     let idx = cellGet(si);
                     match vecGet(scalarBits, idx) {
-                        Some(bits) -> scopedPtrWriteI32Le(scSp, idx * 4, bits),
+                        Some(bits) -> sys.ffi.writeI32Le(scSp, idx * 4, bits),
                         None -> (),
                     };
                     cellSet(si, idx + 1)
@@ -501,8 +502,8 @@ pub def cudaDispatchDev(
                         Some(d) -> d,
                         None -> intToI64(0),
                     };
-                    scopedPtrWriteI64Le(vSp, off, dp);
-                    scopedPtrWriteI64Le(pSp, off, valsBase + off);
+                    sys.ffi.writeI64Le(vSp, off, dp);
+                    sys.ffi.writeI64Le(pSp, off, valsBase + off);
                     cellSet(bi, idx + 1)
                 };
                 let scOff = intToI64(nBufs * 8);
@@ -512,26 +513,26 @@ pub def cudaDispatchDev(
                     while (cellGet(si) < nSc) {
                         let idx = cellGet(si);
                         match vecGet(scalarBits, idx) {
-                            Some(bits) -> scopedPtrWriteI32Le(vSp, scOffI + idx * 4, bits),
+                            Some(bits) -> sys.ffi.writeI32Le(vSp, scOffI + idx * 4, bits),
                             None -> (),
                         };
                         cellSet(si, idx + 1)
                     }
                 } else {
-                    scopedPtrWriteI64Le(vSp, scOff, scDev)
+                    sys.ffi.writeI64Le(vSp, scOff, scDev)
                 };
-                scopedPtrWriteI64Le(pSp, scOff, valsBase + scOff);
+                sys.ffi.writeI64Le(pSp, scOff, valsBase + scOff);
 
                 let gxOff = scOff + intToI64(scValBytes);
                 let gyOff = gxOff + intToI64(4);
                 let bsOff = gyOff + intToI64(4);
-                scopedPtrWriteI32Le(vSp, i64ToInt(gxOff), gridX);
-                scopedPtrWriteI32Le(vSp, i64ToInt(gyOff), gridY);
-                scopedPtrWriteI32Le(vSp, i64ToInt(bsOff), blockSize);
+                sys.ffi.writeI32Le(vSp, i64ToInt(gxOff), gridX);
+                sys.ffi.writeI32Le(vSp, i64ToInt(gyOff), gridY);
+                sys.ffi.writeI32Le(vSp, i64ToInt(bsOff), blockSize);
 
-                scopedPtrWriteI64Le(pSp, intToI64((nBufs + 1) * 8), valsBase + gxOff);
-                scopedPtrWriteI64Le(pSp, intToI64((nBufs + 2) * 8), valsBase + gyOff);
-                scopedPtrWriteI64Le(pSp, intToI64((nBufs + 3) * 8), valsBase + bsOff);
+                sys.ffi.writeI64Le(pSp, intToI64((nBufs + 1) * 8), valsBase + gxOff);
+                sys.ffi.writeI64Le(pSp, intToI64((nBufs + 2) * 8), valsBase + gyOff);
+                sys.ffi.writeI64Le(pSp, intToI64((nBufs + 3) * 8), valsBase + bsOff);
 
                 let rc = cu_launch_kernel(
                     ctx.libs.cuLaunch, cuFn,

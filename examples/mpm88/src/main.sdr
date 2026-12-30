@@ -151,17 +151,17 @@ def main(): Void = {
         let tid = threadId();
         let gx = tid / nGrid;
         let gy = modI(tid, i32(nGrid));
-        let cell: GridCell = read2(hg, gx, gy);
-        ifThen(gtF(cell.mass, f32(0.0)), () -> {
-            let vx = varNewF(cell.mv.x / cell.mass);
-            let vy = varNewF(cell.mv.y / cell.mass - dt * 9.8);
+        let gCell: GridCell = read2(hg, gx, gy);
+        ifThen(gtF(gCell.mass, f32(0.0)), () -> {
+            let vx = varNewF(gCell.mv.x / gCell.mass);
+            let vy = varNewF(gCell.mv.y / gCell.mass - dt * 9.8);
             let bound = i32(3);
             let hiB = i32(nGrid - 3);
             ifThen(andB(ltI(gx, bound), ltF(varGetF(vx), f32(0.0))), () -> varSetF(vx, -varGetF(vx) * 0.4));
             ifThen(andB(geI(gx, hiB), gtF(varGetF(vx), f32(0.0))), () -> varSetF(vx, -varGetF(vx) * 0.4));
             ifThen(andB(ltI(gy, bound), ltF(varGetF(vy), f32(0.0))), () -> varSetF(vy, -varGetF(vy) * 0.4));
             ifThen(andB(geI(gy, hiB), gtF(varGetF(vy), f32(0.0))), () -> varSetF(vy, -varGetF(vy) * 0.4));
-            write2(hg, gx, gy, GridCell { mv: vec2(varGetF(vx), varGetF(vy)), mass: cell.mass })
+            write2(hg, gx, gy, GridCell { mv: vec2(varGetF(vx), varGetF(vy)), mass: gCell.mass })
         })
     });
 

@@ -13,329 +13,329 @@ use sys.env.{argCount, argAt}
 use sys.fs.mkdirAll
 use kernel.device.autoDevice
 use kernel.edsl.{
-    ExprF, ExprI, f32, i32, threadId,
-    ltF, gtF, ltI, geI, eqI, modI, andB, selectF, kExp, kSqrt, kFloor, kClampF, kMaxF, i2f, f2i,
-    varNewF, varGetF, varSetF, varAddF, ifThen, forRange
+  ExprF, ExprI, f32, i32, threadId,
+  ltF, gtF, ltI, geI, eqI, modI, andB, selectF, kExp, kSqrt, kFloor, kClampF, kMaxF, i2f, f2i,
+  varNewF, varGetF, varSetF, varAddF, ifThen, forRange
 }
 use kernel.linalg.{
-    Vec2, Mat2, Svd2, vec2, vec2Zero, mat2, mat2Identity, mat2Det, mat2Transpose,
-    mat2Svd, mat2FromSvd, outer2
+  Vec2, Mat2, Svd2, vec2, vec2Zero, mat2, mat2Identity, mat2Det, mat2Transpose,
+  mat2Svd, mat2FromSvd, outer2
 }
 use kernel.field.{
-    SoA, FieldElem, FieldI, field1DI, fieldSet1I, useFieldI, read1I,
-    StructField, structField1D, structField2D, sfSet1, useStruct,
-    read1, write1, read2, write2, atomicAdd2
+  SoA, FieldElem, FieldI, field1DI, fieldSet1I, useFieldI, read1I,
+  StructField, structField1D, structField2D, sfSet1, useStruct,
+  read1, write1, read2, write2, atomicAdd2
 }
 use kernel.gui.{canvasNew, useCanvas, packRgbConst, canvasSetPx, canvasDrawDisk, canvasSavePpm}
 use kernel.run.{compileElements, dispatch, sync}
 
 data SnowParticle {
-    x: Vec2,
-    v: Vec2,
-    c: Mat2,
-    f: Mat2,
-    jp: ExprF,
+  x: Vec2,
+  v: Vec2,
+  c: Mat2,
+  f: Mat2,
+  jp: ExprF,
 } : FieldElem
 
 data GridCell {
-    mv: Vec2,
-    mass: ExprF,
+  mv: Vec2,
+  mass: ExprF,
 } : FieldElem
 
 def pad4(n: Int): String =
-    if (n < 10) "000" + intToStr(n)
-    else if (n < 100) "00" + intToStr(n)
-    else if (n < 1000) "0" + intToStr(n)
-    else intToStr(n)
+  if (n < 10) "000" + intToStr(n)
+  else if (n < 100) "00" + intToStr(n)
+  else if (n < 1000) "0" + intToStr(n)
+  else intToStr(n)
 
 // Simple deterministic LCG PRNG in [0, 1)
 def nextRand(seed: Cell Int): Float = {
-    let s = (cellGet(seed) * 1103515245 + 12345) & 0x7FFFFFFF;
-    cellSet(seed, s);
-    intToFloat(s % 100000) / 100000.0
+  let s = (cellGet(seed) * 1103515245 + 12345) & 0x7FFFFFFF;
+  cellSet(seed, s);
+  intToFloat(s % 100000) / 100000.0
 }
 
 def main(): Void = {
-    let outDir = if (argCount() >= 2) argAt(1) else "build/frames_frozen";
-    let _ = mkdirAll(outDir);
+  let outDir = if (argCount() >= 2) argAt(1) else "build/frames_frozen";
+  let _ = mkdirAll(outDir);
 
-    let dev = autoDevice();
-    let imgW = 512;
-    let imgH = 512;
-    let canvas = canvasNew(dev, imgW, imgH);
+  let dev = autoDevice();
+  let imgW = 512;
+  let imgH = 512;
+  let canvas = canvasNew(dev, imgW, imgH);
 
-    let nGrid = 96;
-    let dx = 1.0 / intToFloat(nGrid);
-    let invDx = intToFloat(nGrid);
-    let dt = 5.0e-5;
-    let pVol = (dx * 0.5) * (dx * 0.5);
-    let pMass = pVol * 1.0;
-    let eYoung = 1.5e3;
-    let nu = 0.2;
-    let mu0 = eYoung / (2.0 * (1.0 + nu));
-    let la0 = eYoung * nu / ((1.0 + nu) * (1.0 - 2.0 * nu));
+  let nGrid = 96;
+  let dx = 1.0 / intToFloat(nGrid);
+  let invDx = intToFloat(nGrid);
+  let dt = 5.0e-5;
+  let pVol = (dx * 0.5) * (dx * 0.5);
+  let pMass = pVol * 1.0;
+  let eYoung = 1.5e3;
+  let nu = 0.2;
+  let mu0 = eYoung / (2.0 * (1.0 + nu));
+  let la0 = eYoung * nu / ((1.0 + nu) * (1.0 - 2.0 * nu));
 
-    let groupSize = 3000;
-    let nParticles = groupSize * 3;
-    let particles: StructField SnowParticle = structField1D(dev, SoA, nParticles, 13);
-    let materials = field1DI(dev, nParticles);
-    let colors = field1DI(dev, nParticles);
-    let grid: StructField GridCell = structField2D(dev, SoA, nGrid, nGrid, 3);
+  let groupSize = 3000;
+  let nParticles = groupSize * 3;
+  let particles: StructField SnowParticle = structField1D(dev, SoA, nParticles, 13);
+  let materials = field1DI(dev, nParticles);
+  let colors = field1DI(dev, nParticles);
+  let grid: StructField GridCell = structField2D(dev, SoA, nGrid, nGrid, 3);
 
-    let colWater = (-16777216) | (235 << 16) | (165 << 8) | 56;   // RGB(56, 165, 235)
-    let colJelly = (-16777216) | (118 << 16) | (108 << 8) | 242;  // RGB(242, 108, 118)
-    let colSnow  = (-16777216) | (255 << 16) | (248 << 8) | 238;  // RGB(238, 248, 255)
+  let colWater = (-16777216) | (235 << 16) | (165 << 8) | 56; // RGB(56, 165, 235)
+  let colJelly = (-16777216) | (118 << 16) | (108 << 8) | 242; // RGB(242, 108, 118)
+  let colSnow = (-16777216) | (255 << 16) | (248 << 8) | 238; // RGB(238, 248, 255)
 
-    let rng = cellNew(42);
-    let i = cellNew(0);
-    while (cellGet(i) < nParticles) {
-        let pid = cellGet(i);
-        let group = pid / groupSize; // 0=Water, 1=Jelly, 2=Snowball
-        let rx = nextRand(rng);
-        let ry = nextRand(rng);
-        if (group == 0) {
-            // Water block on bottom-left
-            sfSet1(particles, pid, 0, 0.12 + rx * 0.34);
-            sfSet1(particles, pid, 1, 0.08 + ry * 0.22);
-            sfSet1(particles, pid, 2, 0.2);
-            sfSet1(particles, pid, 3, 0.0);
-            fieldSet1I(materials, pid, 0);
-            fieldSet1I(colors, pid, colWater)
-        } else if (group == 1) {
-            // Elastic jelly block on right
-            sfSet1(particles, pid, 0, 0.56 + rx * 0.22);
-            sfSet1(particles, pid, 1, 0.34 + ry * 0.22);
-            sfSet1(particles, pid, 2, -0.5);
-            sfSet1(particles, pid, 3, -0.4);
-            fieldSet1I(materials, pid, 1);
-            fieldSet1I(colors, pid, colJelly)
-        } else {
-            // Frozen snowball dropping & smashing into jelly + water!
-            let r = 0.13 * sqrt(rx);
-            let ang = 6.28318530718 * ry;
-            sfSet1(particles, pid, 0, 0.42 + r * cos(ang));
-            sfSet1(particles, pid, 1, 0.76 + r * sin(ang));
-            sfSet1(particles, pid, 2, 0.45);
-            sfSet1(particles, pid, 3, -2.4);
-            fieldSet1I(materials, pid, 2);
-            fieldSet1I(colors, pid, colSnow)
-        };
-        // Identity F and Jp = 1.0
-        sfSet1(particles, pid, 8, 1.0);
-        sfSet1(particles, pid, 11, 1.0);
-        sfSet1(particles, pid, 12, 1.0);
-        cellSet(i, pid + 1)
+  let rng = cellNew(42);
+  let i = cellNew(0);
+  while (cellGet(i) < nParticles) {
+    let pid = cellGet(i);
+    let group = pid / groupSize; // 0=Water, 1=Jelly, 2=Snowball
+    let rx = nextRand(rng);
+    let ry = nextRand(rng);
+    if (group == 0) {
+      // Water block on bottom-left
+      sfSet1(particles, pid, 0, 0.12 + rx * 0.34);
+      sfSet1(particles, pid, 1, 0.08 + ry * 0.22);
+      sfSet1(particles, pid, 2, 0.2);
+      sfSet1(particles, pid, 3, 0.0);
+      fieldSet1I(materials, pid, 0);
+      fieldSet1I(colors, pid, colWater)
+    } else if (group == 1) {
+      // Elastic jelly block on right
+      sfSet1(particles, pid, 0, 0.56 + rx * 0.22);
+      sfSet1(particles, pid, 1, 0.34 + ry * 0.22);
+      sfSet1(particles, pid, 2, -0.5);
+      sfSet1(particles, pid, 3, -0.4);
+      fieldSet1I(materials, pid, 1);
+      fieldSet1I(colors, pid, colJelly)
+    } else {
+      // Frozen snowball dropping & smashing into jelly + water!
+      let r = 0.13 * sqrt(rx);
+      let ang = 6.28318530718 * ry;
+      sfSet1(particles, pid, 0, 0.42 + r * cos(ang));
+      sfSet1(particles, pid, 1, 0.76 + r * sin(ang));
+      sfSet1(particles, pid, 2, 0.45);
+      sfSet1(particles, pid, 3, -2.4);
+      fieldSet1I(materials, pid, 2);
+      fieldSet1I(colors, pid, colSnow)
+    };
+    // Identity F and Jp = 1.0
+    sfSet1(particles, pid, 8, 1.0);
+    sfSet1(particles, pid, 11, 1.0);
+    sfSet1(particles, pid, 12, 1.0);
+    cellSet(i, pid + 1)
+  };
+
+  // Compile all 6 Metal GPU kernels ONCE!
+  let kClearGrid = compileElements(dev, "frozen_clear_grid", nGrid * nGrid, () -> {
+    let hg = useStruct(grid);
+    let tid = threadId();
+    write2(hg, tid / nGrid, modI(tid, i32(nGrid)), GridCell { mv: vec2Zero(), mass: f32(0.0) })
+  });
+
+  let kP2g = compileElements(dev, "frozen_p2g", nParticles, () -> {
+    let hp = useStruct(particles);
+    let hMat = useFieldI(materials);
+    let hg = useStruct(grid);
+    let idx = threadId();
+    let p: SnowParticle = read1(hp, idx);
+    let mat = read1I(hMat, idx);
+
+    let gxF = p.x.x * invDx;
+    let gyF = p.x.y * invDx;
+    let bx = f2i(kFloor(gxF - 0.5));
+    let by = f2i(kFloor(gyF - 0.5));
+    let fx = gxF - i2f(bx);
+    let fy = gyF - i2f(by);
+
+    let wx0 = 0.5 * (1.5 - fx) * (1.5 - fx);
+    let wx1 = 0.75 - (fx - 1.0) * (fx - 1.0);
+    let wx2 = 0.5 * (fx - 0.5) * (fx - 0.5);
+    let wy0 = 0.5 * (1.5 - fy) * (1.5 - fy);
+    let wy1 = 0.75 - (fy - 1.0) * (fy - 1.0);
+    let wy2 = 0.5 * (fy - 0.5) * (fy - 0.5);
+
+    // Update deformation gradient F_new = (I + dt * C) * F
+    let fTrial = (mat2Identity() + dt * p.c) * p.f;
+
+    // Hardening coefficient h = exp(10 * (1 - Jp)), clamped within CFL-safe stiffness range
+    let h0 = kClampF(kExp(10.0 * (1.0 - p.jp)), f32(0.3), f32(3.5));
+    let hHard = selectF(eqI(mat, i32(1)), f32(0.3), h0); // softer jelly
+    let mu = selectF(eqI(mat, i32(0)), f32(0.0), mu0 * hHard); // liquid has mu = 0
+    let la = la0 * hHard;
+
+    // Exact analytic 2x2 SVD for polar rotation R and snow plasticity clamp!
+    let svd = mat2Svd(fTrial);
+    let s1c = kClampF(svd.s1, f32(1.0 - 2.5e-2), f32(1.0 + 4.5e-3));
+    let s2c = kClampF(svd.s2, f32(1.0 - 2.5e-2), f32(1.0 + 4.5e-3));
+
+    let isSnow = eqI(mat, i32(2));
+    let isLiq = eqI(mat, i32(0));
+
+    let s1Use = selectF(isSnow, s1c, svd.s1);
+    let s2Use = selectF(isSnow, s2c, svd.s2);
+    let jTrial = kMaxF(svd.s1 * svd.s2, f32(0.1));
+    let jNew = kMaxF(s1Use * s2Use, f32(0.1));
+
+    // Snow updates Jp via plastic volume ratio; liquid resets F = sqrt(J)*I; jelly keeps F
+    let jpSnow = kClampF(p.jp * (jTrial / jNew), f32(0.5), f32(2.0));
+    let jpNext = selectF(isSnow, jpSnow, p.jp);
+    let sqJ = kSqrt(jNew);
+
+    let fSnow = mat2FromSvd(svd.u, s1Use, s2Use, svd.v);
+    let fFinal = Mat2 {
+      m00: selectF(isLiq, sqJ, selectF(isSnow, fSnow.m00, fTrial.m00)),
+      m01: selectF(isLiq, f32(0.0), selectF(isSnow, fSnow.m01, fTrial.m01)),
+      m10: selectF(isLiq, f32(0.0), selectF(isSnow, fSnow.m10, fTrial.m10)),
+      m11: selectF(isLiq, sqJ, selectF(isSnow, fSnow.m11, fTrial.m11)),
     };
 
-    // Compile all 6 Metal GPU kernels ONCE!
-    let kClearGrid = compileElements(dev, "frozen_clear_grid", nGrid * nGrid, () -> {
-        let hg = useStruct(grid);
-        let tid = threadId();
-        write2(hg, tid / nGrid, modI(tid, i32(nGrid)), GridCell { mv: vec2Zero(), mass: f32(0.0) })
-    });
+    // Write back updated F and Jp
+    write1(hp, idx, SnowParticle { x: p.x, v: p.v, c: p.c, f: fFinal, jp: jpNext });
 
-    let kP2g = compileElements(dev, "frozen_p2g", nParticles, () -> {
-        let hp = useStruct(particles);
-        let hMat = useFieldI(materials);
-        let hg = useStruct(grid);
-        let idx = threadId();
-        let p: SnowParticle = read1(hp, idx);
-        let mat = read1I(hMat, idx);
-
-        let gxF = p.x.x * invDx;
-        let gyF = p.x.y * invDx;
-        let bx = f2i(kFloor(gxF - 0.5));
-        let by = f2i(kFloor(gyF - 0.5));
-        let fx = gxF - i2f(bx);
-        let fy = gyF - i2f(by);
-
-        let wx0 = 0.5 * (1.5 - fx) * (1.5 - fx);
-        let wx1 = 0.75 - (fx - 1.0) * (fx - 1.0);
-        let wx2 = 0.5 * (fx - 0.5) * (fx - 0.5);
-        let wy0 = 0.5 * (1.5 - fy) * (1.5 - fy);
-        let wy1 = 0.75 - (fy - 1.0) * (fy - 1.0);
-        let wy2 = 0.5 * (fy - 0.5) * (fy - 0.5);
-
-        // Update deformation gradient F_new = (I + dt * C) * F
-        let fTrial = (mat2Identity() + dt * p.c) * p.f;
-
-        // Hardening coefficient h = exp(10 * (1 - Jp)), clamped within CFL-safe stiffness range
-        let h0 = kClampF(kExp(10.0 * (1.0 - p.jp)), f32(0.3), f32(3.5));
-        let hHard = selectF(eqI(mat, i32(1)), f32(0.3), h0); // softer jelly
-        let mu = selectF(eqI(mat, i32(0)), f32(0.0), mu0 * hHard); // liquid has mu = 0
-        let la = la0 * hHard;
-
-        // Exact analytic 2x2 SVD for polar rotation R and snow plasticity clamp!
-        let svd = mat2Svd(fTrial);
-        let s1c = kClampF(svd.s1, f32(1.0 - 2.5e-2), f32(1.0 + 4.5e-3));
-        let s2c = kClampF(svd.s2, f32(1.0 - 2.5e-2), f32(1.0 + 4.5e-3));
-
-        let isSnow = eqI(mat, i32(2));
-        let isLiq  = eqI(mat, i32(0));
-
-        let s1Use = selectF(isSnow, s1c, svd.s1);
-        let s2Use = selectF(isSnow, s2c, svd.s2);
-        let jTrial = kMaxF(svd.s1 * svd.s2, f32(0.1));
-        let jNew = kMaxF(s1Use * s2Use, f32(0.1));
-
-        // Snow updates Jp via plastic volume ratio; liquid resets F = sqrt(J)*I; jelly keeps F
-        let jpSnow = kClampF(p.jp * (jTrial / jNew), f32(0.5), f32(2.0));
-        let jpNext = selectF(isSnow, jpSnow, p.jp);
-        let sqJ = kSqrt(jNew);
-
-        let fSnow = mat2FromSvd(svd.u, s1Use, s2Use, svd.v);
-        let fFinal = Mat2 {
-            m00: selectF(isLiq, sqJ, selectF(isSnow, fSnow.m00, fTrial.m00)),
-            m01: selectF(isLiq, f32(0.0), selectF(isSnow, fSnow.m01, fTrial.m01)),
-            m10: selectF(isLiq, f32(0.0), selectF(isSnow, fSnow.m10, fTrial.m10)),
-            m11: selectF(isLiq, sqJ, selectF(isSnow, fSnow.m11, fTrial.m11)),
-        };
-
-        // Write back updated F and Jp
-        write1(hp, idx, SnowParticle { x: p.x, v: p.v, c: p.c, f: fFinal, jp: jpNext });
-
-        // Fixed Corotated stress: stress = 2*mu*(F - R)*F^T + la*(J - 1)*J*I
-        let diffFR = fFinal - svd.r;
-        let term1 = (2.0 * mu) * (diffFR * mat2Transpose(fFinal));
-        let pIso = la * (jNew - 1.0) * jNew;
-        let stress = Mat2 {
-            m00: term1.m00 + pIso, m01: term1.m01,
-            m10: term1.m10,        m11: term1.m11 + pIso,
-        };
-        let affine = (-dt * pVol * 4.0 * invDx * invDx) * stress + pMass * p.c;
-
-        forRange(0, 3, (ii) -> {
-            let wx = selectF(eqI(ii, i32(0)), wx0, selectF(eqI(ii, i32(1)), wx1, wx2));
-            forRange(0, 3, (jj) -> {
-                let wy = selectF(eqI(jj, i32(0)), wy0, selectF(eqI(jj, i32(1)), wy1, wy2));
-                let w = wx * wy;
-                let dpos = vec2((i2f(ii) - fx) * dx, (i2f(jj) - fy) * dx);
-                let mv = (pMass * p.v + affine * dpos) * w;
-                atomicAdd2(hg, bx + ii, by + jj, GridCell { mv: mv, mass: w * pMass })
-            })
-        })
-    });
-
-    let kGridOp = compileElements(dev, "frozen_grid_op", nGrid * nGrid, () -> {
-        let hg = useStruct(grid);
-        let tid = threadId();
-        let gx = tid / nGrid;
-        let gy = modI(tid, i32(nGrid));
-        let gCell: GridCell = read2(hg, gx, gy);
-        ifThen(gtF(gCell.mass, f32(0.0)), () -> {
-            let vx = varNewF(gCell.mv.x / gCell.mass);
-            let vy = varNewF(gCell.mv.y / gCell.mass - dt * 9.8);
-            let bound = i32(3);
-            let hiB = i32(nGrid - 3);
-            ifThen(andB(ltI(gx, bound), ltF(varGetF(vx), f32(0.0))), () -> varSetF(vx, f32(0.0)));
-            ifThen(andB(geI(gx, hiB), gtF(varGetF(vx), f32(0.0))), () -> varSetF(vx, f32(0.0)));
-            ifThen(andB(ltI(gy, bound), ltF(varGetF(vy), f32(0.0))), () -> varSetF(vy, f32(0.0)));
-            ifThen(andB(geI(gy, hiB), gtF(varGetF(vy), f32(0.0))), () -> varSetF(vy, f32(0.0)));
-            write2(hg, gx, gy, GridCell { mv: vec2(varGetF(vx), varGetF(vy)), mass: gCell.mass })
-        })
-    });
-
-    let kG2p = compileElements(dev, "frozen_g2p", nParticles, () -> {
-        let hp = useStruct(particles);
-        let hg = useStruct(grid);
-        let idx = threadId();
-        let p: SnowParticle = read1(hp, idx);
-
-        let gxF = p.x.x * invDx;
-        let gyF = p.x.y * invDx;
-        let bx = f2i(kFloor(gxF - 0.5));
-        let by = f2i(kFloor(gyF - 0.5));
-        let fx = gxF - i2f(bx);
-        let fy = gyF - i2f(by);
-
-        let wx0 = 0.5 * (1.5 - fx) * (1.5 - fx);
-        let wx1 = 0.75 - (fx - 1.0) * (fx - 1.0);
-        let wx2 = 0.5 * (fx - 0.5) * (fx - 0.5);
-        let wy0 = 0.5 * (1.5 - fy) * (1.5 - fy);
-        let wy1 = 0.75 - (fy - 1.0) * (fy - 1.0);
-        let wy2 = 0.5 * (fy - 0.5) * (fy - 0.5);
-
-        let nvx = varNewF(f32(0.0));
-        let nvy = varNewF(f32(0.0));
-        let c00 = varNewF(f32(0.0));
-        let c01 = varNewF(f32(0.0));
-        let c10 = varNewF(f32(0.0));
-        let c11 = varNewF(f32(0.0));
-
-        forRange(0, 3, (ii) -> {
-            let wx = selectF(eqI(ii, i32(0)), wx0, selectF(eqI(ii, i32(1)), wx1, wx2));
-            forRange(0, 3, (jj) -> {
-                let wy = selectF(eqI(jj, i32(0)), wy0, selectF(eqI(jj, i32(1)), wy1, wy2));
-                let w = wx * wy;
-                let gCell: GridCell = read2(hg, bx + ii, by + jj);
-                let dpos = vec2(i2f(ii) - fx, i2f(jj) - fy);
-                varAddF(nvx, w * gCell.mv.x);
-                varAddF(nvy, w * gCell.mv.y);
-                let term = (4.0 * invDx * w) * outer2(gCell.mv, dpos);
-                varAddF(c00, term.m00);
-                varAddF(c01, term.m01);
-                varAddF(c10, term.m10);
-                varAddF(c11, term.m11)
-            })
-        });
-
-        let newV = vec2(varGetF(nvx), varGetF(nvy));
-        // Clamp particle coordinates strictly inside safe grid interior to prevent any out-of-bounds stencil
-        let loX = f32(dx * 3.0);
-        let hiX = f32(1.0 - dx * 3.0);
-        let newX = vec2(
-            kClampF(p.x.x + dt * newV.x, loX, hiX),
-            kClampF(p.x.y + dt * newV.y, loX, hiX)
-        );
-        let newC = mat2(varGetF(c00), varGetF(c01), varGetF(c10), varGetF(c11));
-        write1(hp, idx, SnowParticle {
-            x: newX,
-            v: newV,
-            c: newC,
-            f: p.f,
-            jp: p.jp,
-        })
-    });
-
-    let kClearBg = compileElements(dev, "frozen_clear_bg", imgW * imgH, () -> {
-        let hc = useCanvas(canvas);
-        let tid = threadId();
-        let x = modI(tid, i32(imgW));
-        let y = tid / imgW;
-        let bg = packRgbConst(17, 47, 65);       // classic Taichi deep teal-navy (#112F41)
-        let floorCol = packRgbConst(36, 68, 88);
-        canvasSetPx(hc, x, y, bg);
-        ifThen(ltI(y, i32(14)), () -> canvasSetPx(hc, x, y, floorCol))
-    });
-
-    let kDrawParticles = compileElements(dev, "frozen_draw", nParticles, () -> {
-        let hp = useStruct(particles);
-        let hCol = useFieldI(colors);
-        let hc = useCanvas(canvas);
-        let idx = threadId();
-        let p: SnowParticle = read1(hp, idx);
-        let px = f2i(p.x.x * intToFloat(imgW));
-        let py = f2i(p.x.y * intToFloat(imgH));
-        canvasDrawDisk(hc, px, py, 1, read1I(hCol, idx))
-    });
-
-    let nFrames = 120;
-    let substeps = 55;
-    let f = cellNew(0);
-    while (cellGet(f) < nFrames) {
-        let s = cellNew(0);
-        while (cellGet(s) < substeps) {
-            dispatch(kClearGrid);
-            dispatch(kP2g);
-            dispatch(kGridOp);
-            dispatch(kG2p);
-            cellSet(s, cellGet(s) + 1)
-        };
-        dispatch(kClearBg);
-        dispatch(kDrawParticles);
-        sync(dev);
-        let _ = canvasSavePpm(canvas, outDir + "/frame_" + pad4(cellGet(f)) + ".ppm");
-        cellSet(f, cellGet(f) + 1)
+    // Fixed Corotated stress: stress = 2*mu*(F - R)*F^T + la*(J - 1)*J*I
+    let diffFR = fFinal - svd.r;
+    let term1 = (2.0 * mu) * (diffFR * mat2Transpose(fFinal));
+    let pIso = la * (jNew - 1.0) * jNew;
+    let stress = Mat2 {
+      m00: term1.m00 + pIso, m01: term1.m01,
+      m10: term1.m10, m11: term1.m11 + pIso,
     };
-    printLn("Rendered " + intToStr(nFrames) + " Frozen MPM99 frames to " + outDir)
+    let affine = (-dt * pVol * 4.0 * invDx * invDx) * stress + pMass * p.c;
+
+    forRange(0, 3, (ii) -> {
+      let wx = selectF(eqI(ii, i32(0)), wx0, selectF(eqI(ii, i32(1)), wx1, wx2));
+      forRange(0, 3, (jj) -> {
+        let wy = selectF(eqI(jj, i32(0)), wy0, selectF(eqI(jj, i32(1)), wy1, wy2));
+        let w = wx * wy;
+        let dpos = vec2((i2f(ii) - fx) * dx, (i2f(jj) - fy) * dx);
+        let mv = (pMass * p.v + affine * dpos) * w;
+        atomicAdd2(hg, bx + ii, by + jj, GridCell { mv: mv, mass: w * pMass })
+      })
+    })
+  });
+
+  let kGridOp = compileElements(dev, "frozen_grid_op", nGrid * nGrid, () -> {
+    let hg = useStruct(grid);
+    let tid = threadId();
+    let gx = tid / nGrid;
+    let gy = modI(tid, i32(nGrid));
+    let gCell: GridCell = read2(hg, gx, gy);
+    ifThen(gtF(gCell.mass, f32(0.0)), () -> {
+      let vx = varNewF(gCell.mv.x / gCell.mass);
+      let vy = varNewF(gCell.mv.y / gCell.mass - dt * 9.8);
+      let bound = i32(3);
+      let hiB = i32(nGrid - 3);
+      ifThen(andB(ltI(gx, bound), ltF(varGetF(vx), f32(0.0))), () -> varSetF(vx, f32(0.0)));
+      ifThen(andB(geI(gx, hiB), gtF(varGetF(vx), f32(0.0))), () -> varSetF(vx, f32(0.0)));
+      ifThen(andB(ltI(gy, bound), ltF(varGetF(vy), f32(0.0))), () -> varSetF(vy, f32(0.0)));
+      ifThen(andB(geI(gy, hiB), gtF(varGetF(vy), f32(0.0))), () -> varSetF(vy, f32(0.0)));
+      write2(hg, gx, gy, GridCell { mv: vec2(varGetF(vx), varGetF(vy)), mass: gCell.mass })
+    })
+  });
+
+  let kG2p = compileElements(dev, "frozen_g2p", nParticles, () -> {
+    let hp = useStruct(particles);
+    let hg = useStruct(grid);
+    let idx = threadId();
+    let p: SnowParticle = read1(hp, idx);
+
+    let gxF = p.x.x * invDx;
+    let gyF = p.x.y * invDx;
+    let bx = f2i(kFloor(gxF - 0.5));
+    let by = f2i(kFloor(gyF - 0.5));
+    let fx = gxF - i2f(bx);
+    let fy = gyF - i2f(by);
+
+    let wx0 = 0.5 * (1.5 - fx) * (1.5 - fx);
+    let wx1 = 0.75 - (fx - 1.0) * (fx - 1.0);
+    let wx2 = 0.5 * (fx - 0.5) * (fx - 0.5);
+    let wy0 = 0.5 * (1.5 - fy) * (1.5 - fy);
+    let wy1 = 0.75 - (fy - 1.0) * (fy - 1.0);
+    let wy2 = 0.5 * (fy - 0.5) * (fy - 0.5);
+
+    let nvx = varNewF(f32(0.0));
+    let nvy = varNewF(f32(0.0));
+    let c00 = varNewF(f32(0.0));
+    let c01 = varNewF(f32(0.0));
+    let c10 = varNewF(f32(0.0));
+    let c11 = varNewF(f32(0.0));
+
+    forRange(0, 3, (ii) -> {
+      let wx = selectF(eqI(ii, i32(0)), wx0, selectF(eqI(ii, i32(1)), wx1, wx2));
+      forRange(0, 3, (jj) -> {
+        let wy = selectF(eqI(jj, i32(0)), wy0, selectF(eqI(jj, i32(1)), wy1, wy2));
+        let w = wx * wy;
+        let gCell: GridCell = read2(hg, bx + ii, by + jj);
+        let dpos = vec2(i2f(ii) - fx, i2f(jj) - fy);
+        varAddF(nvx, w * gCell.mv.x);
+        varAddF(nvy, w * gCell.mv.y);
+        let term = (4.0 * invDx * w) * outer2(gCell.mv, dpos);
+        varAddF(c00, term.m00);
+        varAddF(c01, term.m01);
+        varAddF(c10, term.m10);
+        varAddF(c11, term.m11)
+      })
+    });
+
+    let newV = vec2(varGetF(nvx), varGetF(nvy));
+    // Clamp particle coordinates strictly inside safe grid interior to prevent any out-of-bounds stencil
+    let loX = f32(dx * 3.0);
+    let hiX = f32(1.0 - dx * 3.0);
+    let newX = vec2(
+      kClampF(p.x.x + dt * newV.x, loX, hiX),
+      kClampF(p.x.y + dt * newV.y, loX, hiX)
+    );
+    let newC = mat2(varGetF(c00), varGetF(c01), varGetF(c10), varGetF(c11));
+    write1(hp, idx, SnowParticle {
+      x: newX,
+      v: newV,
+      c: newC,
+      f: p.f,
+      jp: p.jp,
+    })
+  });
+
+  let kClearBg = compileElements(dev, "frozen_clear_bg", imgW * imgH, () -> {
+    let hc = useCanvas(canvas);
+    let tid = threadId();
+    let x = modI(tid, i32(imgW));
+    let y = tid / imgW;
+    let bg = packRgbConst(17, 47, 65); // classic Taichi deep teal-navy (#112F41)
+    let floorCol = packRgbConst(36, 68, 88);
+    canvasSetPx(hc, x, y, bg);
+    ifThen(ltI(y, i32(14)), () -> canvasSetPx(hc, x, y, floorCol))
+  });
+
+  let kDrawParticles = compileElements(dev, "frozen_draw", nParticles, () -> {
+    let hp = useStruct(particles);
+    let hCol = useFieldI(colors);
+    let hc = useCanvas(canvas);
+    let idx = threadId();
+    let p: SnowParticle = read1(hp, idx);
+    let px = f2i(p.x.x * intToFloat(imgW));
+    let py = f2i(p.x.y * intToFloat(imgH));
+    canvasDrawDisk(hc, px, py, 1, read1I(hCol, idx))
+  });
+
+  let nFrames = 120;
+  let substeps = 55;
+  let f = cellNew(0);
+  while (cellGet(f) < nFrames) {
+    let s = cellNew(0);
+    while (cellGet(s) < substeps) {
+      dispatch(kClearGrid);
+      dispatch(kP2g);
+      dispatch(kGridOp);
+      dispatch(kG2p);
+      cellSet(s, cellGet(s) + 1)
+    };
+    dispatch(kClearBg);
+    dispatch(kDrawParticles);
+    sync(dev);
+    let _ = canvasSavePpm(canvas, outDir + "/frame_" + pad4(cellGet(f)) + ".ppm");
+    cellSet(f, cellGet(f) + 1)
+  };
+  printLn("Rendered " + intToStr(nFrames) + " Frozen MPM99 frames to " + outDir)
 }

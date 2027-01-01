@@ -13,118 +13,118 @@ pub def fpRawI64(fp: ForeignPtr): Int64 = c_fp_raw_i64(fp)
 
 // Lossless IEEE-754 float32 <-> 32-bit int bitcast via stack alloca (zero C glue).
 pub def f32ToBits(v: Float): Int =
-    sys.ffi.withStack(4, (sp) -> {
-        sys.ffi.writeF32Le(sp, 0, floatToF32(v));
-        sys.ffi.readI32Le(sp, 0)
-    })
+  sys.ffi.withStack(4, (sp) -> {
+    sys.ffi.writeF32Le(sp, 0, floatToF32(v));
+    sys.ffi.readI32Le(sp, 0)
+  })
 
 pub def bitsToF32(bits: Int): Float =
-    sys.ffi.withStack(4, (sp) -> {
-        sys.ffi.writeI32Le(sp, 0, bits);
-        f32ToFloat(sys.ffi.readF32Le(sp, 0))
-    })
+  sys.ffi.withStack(4, (sp) -> {
+    sys.ffi.writeI32Le(sp, 0, bits);
+    f32ToFloat(sys.ffi.readF32Le(sp, 0))
+  })
 
 // Portable BF16 <-> Float conversion (round-to-nearest-even truncation of f32 upper 16 bits)
 pub verified def floatToBf16Bits(v: Float): Int = {
-    let bits = f32ToBits(v);
-    let lsb = (bits >>> 16) & 1;
-    let rounded = bits + 0x7FFF + lsb;
-    (rounded >>> 16) & 0xFFFF
+  let bits = f32ToBits(v);
+  let lsb = (bits >>> 16) & 1;
+  let rounded = bits + 0x7FFF + lsb;
+  (rounded >>> 16) & 0xFFFF
 }
 
 pub verified def bf16BitsToFloat(h: Int): Float =
-    bitsToF32((h & 0xFFFF) << 16)
+  bitsToF32((h & 0xFFFF) << 16)
 
 // Exact IEEE-754 binary16 <-> Float conversion (round-to-nearest-even, subnormals, Inf/NaN)
 pub verified def floatToF16Bits(v: Float): Int = {
-    let bits = f32ToBits(v);
-    let sign = (bits >>> 16) & 0x8000;
-    let exp = (bits >>> 23) & 0xFF;
-    let mant = bits & 0x7FFFFF;
-    if (exp == 255) {
-        if (mant != 0) sign | 0x7C00 | (mant >>> 13) | 1
-        else sign | 0x7C00
+  let bits = f32ToBits(v);
+  let sign = (bits >>> 16) & 0x8000;
+  let exp = (bits >>> 23) & 0xFF;
+  let mant = bits & 0x7FFFFF;
+  if (exp == 255) {
+    if (mant != 0) sign | 0x7C00 | (mant >>> 13) | 1
+    else sign | 0x7C00
+  } else {
+    let e = exp - 127 + 15;
+    if (e >= 31) sign | 0x7C00
+    else if (e <= 0) {
+      if (e < -10) sign
+      else {
+        let mm = mant | 0x800000;
+        let sh = 14 - e;
+        let hb = 1 << (sh - 1);
+        let rem = mm & ((1 << sh) - 1);
+        let r0 = mm >>> sh;
+        let r = if (rem > hb || (rem == hb && (r0 & 1) != 0)) r0 + 1 else r0;
+        sign | r
+      }
     } else {
-        let e = exp - 127 + 15;
-        if (e >= 31) sign | 0x7C00
-        else if (e <= 0) {
-            if (e < -10) sign
-            else {
-                let mm = mant | 0x800000;
-                let sh = 14 - e;
-                let hb = 1 << (sh - 1);
-                let rem = mm & ((1 << sh) - 1);
-                let r0 = mm >>> sh;
-                let r = if (rem > hb || (rem == hb && (r0 & 1) != 0)) r0 + 1 else r0;
-                sign | r
-            }
-        } else {
-            let rem = mant & 0x1FFF;
-            let r0 = mant >>> 13;
-            let r = if (rem > 0x1000 || (rem == 0x1000 && (r0 & 1) != 0)) r0 + 1 else r0;
-            sign | ((e << 10) + r)
-        }
+      let rem = mant & 0x1FFF;
+      let r0 = mant >>> 13;
+      let r = if (rem > 0x1000 || (rem == 0x1000 && (r0 & 1) != 0)) r0 + 1 else r0;
+      sign | ((e << 10) + r)
     }
+  }
 }
 
 pub verified def f16BitsToFloat(h: Int): Float = {
-    let sign = (h & 0x8000) << 16;
-    let exp = (h >>> 10) & 0x1F;
-    let mant = h & 0x3FF;
-    if (exp == 0) {
-        if (mant == 0) bitsToF32(sign)
-        else {
-            let m = cellNew(mant);
-            let ne = cellNew(113);
-            while ((cellGet(m) & 0x400) == 0) {
-                cellSet(m, cellGet(m) << 1);
-                cellSet(ne, cellGet(ne) - 1)
-            };
-            let normM = cellGet(m) & 0x3FF;
-            bitsToF32(sign | (cellGet(ne) << 23) | (normM << 13))
-        }
-    } else if (exp == 31) bitsToF32(sign | 0x7F800000 | (mant << 13))
-    else bitsToF32(sign | ((exp + 112) << 23) | (mant << 13))
+  let sign = (h & 0x8000) << 16;
+  let exp = (h >>> 10) & 0x1F;
+  let mant = h & 0x3FF;
+  if (exp == 0) {
+    if (mant == 0) bitsToF32(sign)
+    else {
+      let m = cellNew(mant);
+      let ne = cellNew(113);
+      while ((cellGet(m) & 0x400) == 0) {
+        cellSet(m, cellGet(m) << 1);
+        cellSet(ne, cellGet(ne) - 1)
+      };
+      let normM = cellGet(m) & 0x3FF;
+      bitsToF32(sign | (cellGet(ne) << 23) | (normM << 13))
+    }
+  } else if (exp == 31) bitsToF32(sign | 0x7F800000 | (mant << 13))
+  else bitsToF32(sign | ((exp + 112) << 23) | (mant << 13))
 }
 
 pub data Device {
-    Cpu,
-    Metal(Int),
-    Cuda(Int),
+  Cpu,
+  Metal(Int),
+  Cuda(Int),
 } : Eq
 
 pub verified def safeBufCount(n: Int): Int
-    ensures r -> (n <= 0 ==> r == 1) && (n > 0 ==> r == n)
+  ensures r -> (n <= 0 ==> r == 1) && (n > 0 ==> r == n)
 = gridSafeBufCount(n)
 
 pub verified def calcNumBlocks(n: Int, blockSize: Int): Int
-    ensures r -> ((n <= 0 || blockSize <= 0) ==> r == 0)
-        && ((n > 0 && blockSize > 0) ==> (r == ((n - 1) / blockSize) + 1 && r >= 1))
-= gridCalcNumBlocks(n, blockSize)
+  ensures r -> ((n <= 0 || blockSize <= 0) ==> r == 0)
+  && ((n > 0 && blockSize > 0) ==> (r == ((n - 1) / blockSize) + 1 && r >= 1))
+  = gridCalcNumBlocks(n, blockSize)
 
 pub verified def isMetal(dev: Device): Bool
-    ensures r -> r <==> match dev { Metal(_) -> true, _ -> false }
+  ensures r -> r <==> match dev { Metal(_) -> true, _ -> false }
 = match dev {
-    Metal(_) -> true,
-    _ -> false,
+  Metal(_) -> true,
+  _ -> false,
 }
 
 pub verified def isCuda(dev: Device): Bool
-    ensures r -> r <==> match dev { Cuda(_) -> true, _ -> false }
+  ensures r -> r <==> match dev { Cuda(_) -> true, _ -> false }
 = match dev {
-    Cuda(_) -> true,
-    _ -> false,
+  Cuda(_) -> true,
+  _ -> false,
 }
 
 pub def autoDevice(): Device =
-    if (metalAvailable()) Metal(0)
-    else if (cudaAvailable()) Cuda(0)
-    else Cpu
+  if (metalAvailable()) Metal(0)
+  else if (cudaAvailable()) Cuda(0)
+  else Cpu
 
 pub def syncDevice(dev: Device): Void = match dev {
-    Metal(_) -> metalSync(),
-    Cuda(id) -> cudaSyncDev(id),
-    Cpu -> (),
+  Metal(_) -> metalSync(),
+  Cuda(id) -> cudaSyncDev(id),
+  Cpu -> (),
 }
 
 // Raw element buffer:
@@ -132,215 +132,215 @@ pub def syncDevice(dev: Device): Void = match dev {
 // - Metal : Unified Memory MTLBuffer (zero-copy CPU/GPU)
 // - CUDA  : Lazy host mirror + lazy-sync CUdeviceptr (auto H2D before launch, auto D2H before host read)
 pub data RawBuf {
-    dev: Device,
-    len: Int,
-    elemBytes: Int,
-    cpuPtr: Cell (Option ForeignPtr),
-    gpuOwner: Option ForeignPtr,
-    cudaDevPtr: Int64,
-    hostDirty: Cell Bool,
-    devDirty: Cell Bool,
+  dev: Device,
+  len: Int,
+  elemBytes: Int,
+  cpuPtr: Cell (Option ForeignPtr),
+  gpuOwner: Option ForeignPtr,
+  cudaDevPtr: Int64,
+  hostDirty: Cell Bool,
+  devDirty: Cell Bool,
 }
 
 // Whether a host-side mirror buffer is currently allocated.
 pub def rawBufHasHostMirror(buf: RawBuf): Bool = match cellGet(buf.cpuPtr) {
-    Some(_) -> true,
-    None -> false,
+  Some(_) -> true,
+  None -> false,
 }
 
 // Allocate and cache the host-side mirror if not yet allocated (internal, does not sync D2H).
 def ensureHostMirror(buf: RawBuf): ForeignPtr = match cellGet(buf.cpuPtr) {
-    Some(fp) -> fp,
-    None -> {
-        let nbytes = intToI64(buf.len) * intToI64(buf.elemBytes);
-        let fp = foreignPtrAlloc(nbytes);
-        cellSet(buf.cpuPtr, Some(fp));
-        fp
-    },
+  Some(fp) -> fp,
+  None -> {
+    let nbytes = intToI64(buf.len) * intToI64(buf.elemBytes);
+    let fp = foreignPtrAlloc(nbytes);
+    cellSet(buf.cpuPtr, Some(fp));
+    fp
+  },
 }
 
 // Return a synchronized host-side ForeignPtr (syncs GPU -> host first if dirty, lazily allocating
 // the host mirror for external CUDA buffers on first host access).
 pub def rawBufHostPtr(buf: RawBuf): ForeignPtr = {
-    rawBufSyncToHost(buf);
-    ensureHostMirror(buf)
+  rawBufSyncToHost(buf);
+  ensureHostMirror(buf)
 }
 
 pub def rawBufNewBytes(dev: Device, len: Int, elemBytes: Int): RawBuf = {
-    let n = safeBufCount(len);
-    let nbytes = intToI64(n) * intToI64(elemBytes);
-    let (cpuFp, gpuOpt, cuPtr) = match dev {
-        Metal(_) -> {
-            let (c, g) = metalAllocShared(nbytes);
-            (c, g, intToI64(0))
-        },
-        Cuda(id) -> {
-            let (cuP, cuOwner) = cudaAllocDeviceOwned(id, nbytes);
-            (foreignPtrAlloc(nbytes), cuOwner, cuP)
-        },
-        Cpu -> (foreignPtrAlloc(nbytes), None, intToI64(0)),
-    };
-    let initHostDirty = match dev { Cuda(_) -> true, _ -> false };
-    RawBuf {
-        dev: dev,
-        len: n,
-        elemBytes: elemBytes,
-        cpuPtr: cellNew(Some(cpuFp)),
-        gpuOwner: gpuOpt,
-        cudaDevPtr: cuPtr,
-        hostDirty: cellNew(initHostDirty),
-        devDirty: cellNew(false),
-    }
+  let n = safeBufCount(len);
+  let nbytes = intToI64(n) * intToI64(elemBytes);
+  let (cpuFp, gpuOpt, cuPtr) = match dev {
+    Metal(_) -> {
+      let (c, g) = metalAllocShared(nbytes);
+      (c, g, intToI64(0))
+    },
+    Cuda(id) -> {
+      let (cuP, cuOwner) = cudaAllocDeviceOwned(id, nbytes);
+      (foreignPtrAlloc(nbytes), cuOwner, cuP)
+    },
+    Cpu -> (foreignPtrAlloc(nbytes), None, intToI64(0)),
+  };
+  let initHostDirty = match dev { Cuda(_) -> true, _ -> false };
+  RawBuf {
+    dev: dev,
+    len: n,
+    elemBytes: elemBytes,
+    cpuPtr: cellNew(Some(cpuFp)),
+    gpuOwner: gpuOpt,
+    cudaDevPtr: cuPtr,
+    hostDirty: cellNew(initHostDirty),
+    devDirty: cellNew(false),
+  }
 }
 
 pub def rawBufNew(dev: Device, len: Int): RawBuf =
-    rawBufNewBytes(dev, len, 4)
+  rawBufNewBytes(dev, len, 4)
 
 pub def rawBufNew16(dev: Device, len: Int): RawBuf =
-    rawBufNewBytes(dev, len, 2)
+  rawBufNewBytes(dev, len, 2)
 
 // Wrap an external CUDA device buffer (e.g. from `tensor.sdr`'s `t.buf`).
 // The host mirror (`cpuPtr`) is lazily allocated on first host read/write/export so
 // device-only kernel launches incur zero CPU allocation/memset/GC overhead.
 pub def rawBufFromExternalCuda(devId: Int, len: Int, elemBytes: Int, devPtrFp: ForeignPtr): RawBuf = {
-    let n = safeBufCount(len);
-    RawBuf {
-        dev: Cuda(devId),
-        len: n,
-        elemBytes: elemBytes,
-        cpuPtr: cellNew(None),
-        gpuOwner: Some(devPtrFp),
-        cudaDevPtr: c_fp_raw_i64(devPtrFp),
-        hostDirty: cellNew(false),
-        devDirty: cellNew(true),
-    }
+  let n = safeBufCount(len);
+  RawBuf {
+    dev: Cuda(devId),
+    len: n,
+    elemBytes: elemBytes,
+    cpuPtr: cellNew(None),
+    gpuOwner: Some(devPtrFp),
+    cudaDevPtr: c_fp_raw_i64(devPtrFp),
+    hostDirty: cellNew(false),
+    devDirty: cellNew(true),
+  }
 }
 
 pub def rawBufFromExternal(dev: Device, len: Int, cpuPtr: ForeignPtr, gpuOwner: Option ForeignPtr): RawBuf = match dev {
-    Cuda(id) -> rawBufFromExternalCuda(id, len, 4, cpuPtr),
-    _ -> RawBuf {
-        dev: dev,
-        len: len,
-        elemBytes: 4,
-        cpuPtr: cellNew(Some(cpuPtr)),
-        gpuOwner: gpuOwner,
-        cudaDevPtr: intToI64(0),
-        hostDirty: cellNew(false),
-        devDirty: cellNew(false),
-    },
+  Cuda(id) -> rawBufFromExternalCuda(id, len, 4, cpuPtr),
+  _ -> RawBuf {
+    dev: dev,
+    len: len,
+    elemBytes: 4,
+    cpuPtr: cellNew(Some(cpuPtr)),
+    gpuOwner: gpuOwner,
+    cudaDevPtr: intToI64(0),
+    hostDirty: cellNew(false),
+    devDirty: cellNew(false),
+  },
 }
 
 pub def rawBufExport(buf: RawBuf): (Device, Int, ForeignPtr, Option ForeignPtr) = {
-    let hostFp = rawBufHostPtr(buf);
-    (buf.dev, buf.len, hostFp, buf.gpuOwner)
+  let hostFp = rawBufHostPtr(buf);
+  (buf.dev, buf.len, hostFp, buf.gpuOwner)
 }
 
 // Export the CUDA device pointer (flushing any pending host writes H2D first).
 pub def rawBufExportCuda(buf: RawBuf): Int64 = {
-    rawBufSyncToDevice(buf);
-    buf.cudaDevPtr
+  rawBufSyncToDevice(buf);
+  buf.cudaDevPtr
 }
 
 // Ensure device buffer reflects any pending host writes before CUDA kernel launch.
 // `markDevDirty` should be `true` only when the launched kernel may write to this buffer.
 pub def rawBufSyncToDeviceMode(buf: RawBuf, markDevDirty: Bool): Void = match buf.dev {
-    Cuda(id) -> {
-        if (cellGet(buf.hostDirty)) {
-            match cellGet(buf.cpuPtr) {
-                Some(fp) -> {
-                    let nbytes = intToI64(buf.len) * intToI64(buf.elemBytes);
-                    cudaCopyH2DDev(id, buf.cudaDevPtr, fp, nbytes)
-                },
-                None -> (),
-            };
-            cellSet(buf.hostDirty, false)
-        } else ();
-        if (markDevDirty) cellSet(buf.devDirty, true) else ()
-    },
-    _ -> (),
+  Cuda(id) -> {
+    if (cellGet(buf.hostDirty)) {
+      match cellGet(buf.cpuPtr) {
+        Some(fp) -> {
+          let nbytes = intToI64(buf.len) * intToI64(buf.elemBytes);
+          cudaCopyH2DDev(id, buf.cudaDevPtr, fp, nbytes)
+        },
+        None -> (),
+      };
+      cellSet(buf.hostDirty, false)
+    } else ();
+    if (markDevDirty) cellSet(buf.devDirty, true) else ()
+  },
+  _ -> (),
 }
 
 // Ensure device buffer reflects any pending host writes before CUDA kernel launch
 // (conservatively marks the device buffer dirty).
 pub def rawBufSyncToDevice(buf: RawBuf): Void =
-    rawBufSyncToDeviceMode(buf, true)
+  rawBufSyncToDeviceMode(buf, true)
 
 // Ensure host buffer reflects any pending GPU writes before CPU reads/writes.
 pub def rawBufSyncToHost(buf: RawBuf): Void = match buf.dev {
-    Metal(_) -> metalSync(),
-    Cuda(id) -> if (cellGet(buf.devDirty)) {
-        cudaSyncDev(id);
-        let fp = ensureHostMirror(buf);
-        let nbytes = intToI64(buf.len) * intToI64(buf.elemBytes);
-        cudaCopyD2HDev(id, fp, buf.cudaDevPtr, nbytes);
-        cellSet(buf.devDirty, false)
-    } else (),
-    Cpu -> (),
+  Metal(_) -> metalSync(),
+  Cuda(id) -> if (cellGet(buf.devDirty)) {
+    cudaSyncDev(id);
+    let fp = ensureHostMirror(buf);
+    let nbytes = intToI64(buf.len) * intToI64(buf.elemBytes);
+    cudaCopyD2HDev(id, fp, buf.cudaDevPtr, nbytes);
+    cellSet(buf.devDirty, false)
+  } else (),
+  Cpu -> (),
 }
 
 pub def rawBufZero(buf: RawBuf): Void = {
-    match buf.dev {
-        Metal(_) -> metalSync(),
-        Cuda(id) -> if (cellGet(buf.devDirty)) {
-            cudaSyncDev(id);
-            cellSet(buf.devDirty, false)
-        } else (),
-        Cpu -> (),
-    };
-    let hadMirror = rawBufHasHostMirror(buf);
-    let hostFp = ensureHostMirror(buf);
-    if (hadMirror) {
-        let totalBytes = buf.len * buf.elemBytes;
-        withForeignPtr(hostFp, (sp) -> {
-            let i = cellNew(0);
-            while (cellGet(i) < totalBytes) {
-                sys.ffi.setByte(sp, cellGet(i), 0);
-                cellSet(i, cellGet(i) + 1)
-            }
-        })
-    } else ();
-    match buf.dev {
-        Cuda(_) -> cellSet(buf.hostDirty, true),
-        _ -> (),
-    }
+  match buf.dev {
+    Metal(_) -> metalSync(),
+    Cuda(id) -> if (cellGet(buf.devDirty)) {
+      cudaSyncDev(id);
+      cellSet(buf.devDirty, false)
+    } else (),
+    Cpu -> (),
+  };
+  let hadMirror = rawBufHasHostMirror(buf);
+  let hostFp = ensureHostMirror(buf);
+  if (hadMirror) {
+    let totalBytes = buf.len * buf.elemBytes;
+    withForeignPtr(hostFp, (sp) -> {
+      let i = cellNew(0);
+      while (cellGet(i) < totalBytes) {
+        sys.ffi.setByte(sp, cellGet(i), 0);
+        cellSet(i, cellGet(i) + 1)
+      }
+    })
+  } else ();
+  match buf.dev {
+    Cuda(_) -> cellSet(buf.hostDirty, true),
+    _ -> (),
+  }
 }
 
 pub def rawBufGetF32(buf: RawBuf, idx: Int): Float = {
-    let hostFp = rawBufHostPtr(buf);
-    withForeignPtr(hostFp, (sp) -> f32ToFloat(sys.ffi.readF32Le(sp, idx * 4)))
+  let hostFp = rawBufHostPtr(buf);
+  withForeignPtr(hostFp, (sp) -> f32ToFloat(sys.ffi.readF32Le(sp, idx * 4)))
 }
 
 pub def rawBufSetF32(buf: RawBuf, idx: Int, val: Float): Void = {
-    let hostFp = rawBufHostPtr(buf);
-    withForeignPtr(hostFp, (sp) -> sys.ffi.writeF32Le(sp, idx * 4, floatToF32(val)));
-    match buf.dev { Cuda(_) -> cellSet(buf.hostDirty, true), _ -> () }
+  let hostFp = rawBufHostPtr(buf);
+  withForeignPtr(hostFp, (sp) -> sys.ffi.writeF32Le(sp, idx * 4, floatToF32(val)));
+  match buf.dev { Cuda(_) -> cellSet(buf.hostDirty, true), _ -> () }
 }
 
 pub def rawBufGetI32(buf: RawBuf, idx: Int): Int = {
-    let hostFp = rawBufHostPtr(buf);
-    withForeignPtr(hostFp, (sp) -> sys.ffi.readI32Le(sp, idx * 4))
+  let hostFp = rawBufHostPtr(buf);
+  withForeignPtr(hostFp, (sp) -> sys.ffi.readI32Le(sp, idx * 4))
 }
 
 pub def rawBufSetI32(buf: RawBuf, idx: Int, val: Int): Void = {
-    let hostFp = rawBufHostPtr(buf);
-    withForeignPtr(hostFp, (sp) -> sys.ffi.writeI32Le(sp, idx * 4, val));
-    match buf.dev { Cuda(_) -> cellSet(buf.hostDirty, true), _ -> () }
+  let hostFp = rawBufHostPtr(buf);
+  withForeignPtr(hostFp, (sp) -> sys.ffi.writeI32Le(sp, idx * 4, val));
+  match buf.dev { Cuda(_) -> cellSet(buf.hostDirty, true), _ -> () }
 }
 
 pub def rawBufGetU16(buf: RawBuf, idx: Int): Int = {
-    let hostFp = rawBufHostPtr(buf);
-    withForeignPtr(hostFp, (sp) -> {
-        let lo = sys.ffi.byteAt(sp, idx * 2) & 255;
-        let hi = sys.ffi.byteAt(sp, idx * 2 + 1) & 255;
-        lo | (hi << 8)
-    })
+  let hostFp = rawBufHostPtr(buf);
+  withForeignPtr(hostFp, (sp) -> {
+    let lo = sys.ffi.byteAt(sp, idx * 2) & 255;
+    let hi = sys.ffi.byteAt(sp, idx * 2 + 1) & 255;
+    lo | (hi << 8)
+  })
 }
 
 pub def rawBufSetU16(buf: RawBuf, idx: Int, bits16: Int): Void = {
-    let hostFp = rawBufHostPtr(buf);
-    withForeignPtr(hostFp, (sp) -> {
-        sys.ffi.setByte(sp, idx * 2, bits16 & 255);
-        sys.ffi.setByte(sp, idx * 2 + 1, (bits16 >>> 8) & 255)
-    });
-    match buf.dev { Cuda(_) -> cellSet(buf.hostDirty, true), _ -> () }
+  let hostFp = rawBufHostPtr(buf);
+  withForeignPtr(hostFp, (sp) -> {
+    sys.ffi.setByte(sp, idx * 2, bits16 & 255);
+    sys.ffi.setByte(sp, idx * 2 + 1, (bits16 >>> 8) & 255)
+  });
+  match buf.dev { Cuda(_) -> cellSet(buf.hostDirty, true), _ -> () }
 }

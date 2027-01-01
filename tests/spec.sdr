@@ -15,10 +15,10 @@ use std.math.abs
 use sys.fs
 use sys.proc
 use kernel.device.{
-    Device, Cpu, Metal, Cuda, RawBuf, rawBufNew, rawBufFromExternal, rawBufFromExternalCuda,
-    rawBufExport, rawBufExportCuda, rawBufSyncToDevice, rawBufSyncToDeviceMode, rawBufHostPtr, rawBufHasHostMirror,
-    rawBufGetF32, rawBufSetF32, fpRawI64,
-    floatToF16Bits, f16BitsToFloat, safeBufCount, calcNumBlocks, isMetal, isCuda
+  Device, Cpu, Metal, Cuda, RawBuf, rawBufNew, rawBufFromExternal, rawBufFromExternalCuda,
+  rawBufExport, rawBufExportCuda, rawBufSyncToDevice, rawBufSyncToDeviceMode, rawBufHostPtr, rawBufHasHostMirror,
+  rawBufGetF32, rawBufSetF32, fpRawI64,
+  floatToF16Bits, f16BitsToFloat, safeBufCount, calcNumBlocks, isMetal, isCuda
 }
 use kernel.metal.{metalAvailable, metalFlush, metalInFlightBatchCount}
 use kernel.cuda.cudaAvailable
@@ -27,57 +27,57 @@ use kernel.parallel.{blockExclusiveScanI, kFloatToOrderedI32, kOrderedI32ToFloat
 use kernel.codegen_msl.{emitMslKernel, tryEmitMslKernel}
 use kernel.codegen_cuda.emitCudaKernel
 use kernel.edsl.{
-    ExprF, ExprI, f32, i32, paramI32, threadId, blockId, blockIdY, localId, gridDimY,
-    warpReduceSum, warpReduceMax,
-    ltF, gtF, ltI, geI, eqI, modI, andB, selectF, kSin, kExp, kSqrt, kRsqrt, kLog, kFloor, kClampF, kMaxF, kAtan2, i2f, f2i,
-    varNewF, varGetF, varSetF, varAddF, varNewI, varGetI, varSetI,
-    kVar, val, (:=), (:+), (<~), (<=~), (>~), (>=~), (==~), (!=~), (@@), kWrite,
-    groupId, globalId, bitAnd, bitOr, bitXor, shl, shr, f32ToBits, bitsToF32, storageBarrier,
-    sharedNewF, sharedReadF, sharedWriteF, barrier,
-    ifThen, ifThenElse, forRange, forRangeStep, whileLoop
+  ExprF, ExprI, f32, i32, paramI32, threadId, blockId, blockIdY, localId, gridDimY,
+  warpReduceSum, warpReduceMax,
+  ltF, gtF, ltI, geI, eqI, modI, andB, selectF, kSin, kExp, kSqrt, kRsqrt, kLog, kFloor, kClampF, kMaxF, kAtan2, i2f, f2i,
+  varNewF, varGetF, varSetF, varAddF, varNewI, varGetI, varSetI,
+  kVar, val, (:=), (:+), (<~), (<=~), (>~), (>=~), (==~), (!=~), (@@), kWrite,
+  groupId, globalId, bitAnd, bitOr, bitXor, shl, shr, f32ToBits, bitsToF32, storageBarrier,
+  sharedNewF, sharedReadF, sharedWriteF, barrier,
+  ifThen, ifThenElse, forRange, forRangeStep, whileLoop
 }
 use kernel.tile.{
-    T16, TF32, TF16, Tile, tileZero, tileSet, loadTile, loadTileMasked, storeTile, storeTileMasked,
-    mma, tileExp, rowMax, rowSum, subRow, divRow
+  T16, TF32, TF16, Tile, tileZero, tileSet, loadTile, loadTileMasked, storeTile, storeTileMasked,
+  mma, tileExp, rowMax, rowSum, subRow, divRow
 }
 use kernel.linalg.{Vec2, Vec3, Vec4, Mat2, Mat3, vec2, vec2Zero, vec3, vec4, mat2, mat3, mat2Identity, mat2Det, mat2InvT, mat2Transpose, outer2, dot3, cross3, norm3, normalize3, mat3Det}
 use kernel.codegen_wgsl.{emitWgslKernel, tryEmitWgslKernel}
 use kernel.webgpu.{
-    WgBuf, WgComputeHost, wgBufFromExternal, useWgBufF, useWgBufI,
-    compileWgslBlocks, wgAtomicLoadI, wgReadI, wgWriteI, wgAtomicMinI, wgAtomicMaxI, wgAtomicFetchAddI, wgAtomicCasI,
-    wgReadF, wgWriteF, wgAtomicAddF, wgAtomicAddI,
-    compileWgslElements, compileWgslTiled, tryCompileWgslWithGrad,
-    wgSetScalarF32, wgDispatch
+  WgBuf, WgComputeHost, wgBufFromExternal, useWgBufF, useWgBufI,
+  compileWgslBlocks, wgAtomicLoadI, wgReadI, wgWriteI, wgAtomicMinI, wgAtomicMaxI, wgAtomicFetchAddI, wgAtomicCasI,
+  wgReadF, wgWriteF, wgAtomicAddF, wgAtomicAddI,
+  compileWgslElements, compileWgslTiled, tryCompileWgslWithGrad,
+  wgSetScalarF32, wgDispatch
 }
 use kernel.field.{
-    LayoutKind, SoA, AoS, Morton, FieldElem, morton2DHost,
-    FieldF, field1DF, field1DFFromExternal, field1DFFromExternalCuda, fieldZeroF, fieldGet1F, fieldSet1F, useFieldF, read1F, write1F, atomicAdd1F,
-    fieldSet1I, read1I, atomicLoadI, atomicStoreI, atomicMinI, atomicMaxI, atomicLoadF, atomicStoreF,
-    atomicFetchAddI, atomicFetchMinI, atomicFetchMaxI, atomicFetchOrI, atomicCasI,
-    FieldI, field1DI, fieldZeroI, fieldGet1I, useFieldI, write1I, atomicAdd1I,
-    FieldF16, field1DF16, fieldGet1F16, fieldSet1F16, useFieldF16, read1F16, write1F16,
-    FieldBF16, field1DBF16, fieldGet1BF16, fieldSet1BF16, useFieldBF16, read1BF16, write1BF16,
-    StructField, structField1D, structField2D, sfGet1, sfSet1, sfGet2, sfSet2, useStruct,
-    read1, write1, read2, write2, atomicAdd2
+  LayoutKind, SoA, AoS, Morton, FieldElem, morton2DHost,
+  FieldF, field1DF, field1DFFromExternal, field1DFFromExternalCuda, fieldZeroF, fieldGet1F, fieldSet1F, useFieldF, read1F, write1F, atomicAdd1F,
+  fieldSet1I, read1I, atomicLoadI, atomicStoreI, atomicMinI, atomicMaxI, atomicLoadF, atomicStoreF,
+  atomicFetchAddI, atomicFetchMinI, atomicFetchMaxI, atomicFetchOrI, atomicCasI,
+  FieldI, field1DI, fieldZeroI, fieldGet1I, useFieldI, write1I, atomicAdd1I,
+  FieldF16, field1DF16, fieldGet1F16, fieldSet1F16, useFieldF16, read1F16, write1F16,
+  FieldBF16, field1DBF16, fieldGet1BF16, fieldSet1BF16, useFieldBF16, read1BF16, write1BF16,
+  StructField, structField1D, structField2D, sfGet1, sfSet1, sfGet2, sfSet2, useStruct,
+  read1, write1, read2, write2, atomicAdd2
 }
 use kernel.sparse.{
-    SparseField2D, sparseField2D, sparseClear, sparseActiveBlockCount, sparseGet2,
-    useSparse2D, sparseWrite2, sparseAtomicAdd2, sparseRead2, whenBlockActive
+  SparseField2D, sparseField2D, sparseClear, sparseActiveBlockCount, sparseGet2,
+  useSparse2D, sparseWrite2, sparseAtomicAdd2, sparseRead2, whenBlockActive
 }
 use kernel.gui.{Canvas, canvasNew, useCanvas, packRgb, canvasSetPx, canvasDrawDisk, canvasSavePpm}
 use kernel.run.{
-    compileElements, compileWithGrad, tryCompileWithGrad, launchElements, launchTiled, launchTiled2D, dispatch, sync, traceToCudaSource,
-    clearGpuKernelCaches, totalCompileCount, totalCacheHits, totalTraceCount
+  compileElements, compileWithGrad, tryCompileWithGrad, launchElements, launchTiled, launchTiled2D, dispatch, sync, traceToCudaSource,
+  clearGpuKernelCaches, totalCompileCount, totalCacheHits, totalTraceCount
 }
 
 def gFailed: Cell Int = cellNew(0)
 
 def check(name: String, cond: Bool): Void =
-    if (cond) printLn("  [PASS] " + name)
-    else {
-        printLn("  [FAIL] " + name);
-        cellSet(gFailed, cellGet(gFailed) + 1)
-    }
+  if (cond) printLn("  [PASS] " + name)
+  else {
+    printLn("  [FAIL] " + name);
+    cellSet(gFailed, cellGet(gFailed) + 1)
+  }
 
 def approxEq(a: Float, b: Float, eps: Float): Bool = abs(a - b) <= eps
 
@@ -86,20 +86,20 @@ def approxEq(a: Float, b: Float, eps: Float): Bool = abs(a - b) <= eps
 // ============================================================================
 
 data SimpleParticle {
-    pos: Vec2,
-    vel: Vec2,
+  pos: Vec2,
+  vel: Vec2,
 } : FieldElem
 
 data MpmParticle {
-    x: Vec2,
-    v: Vec2,
-    c: Mat2,
-    f: Mat2,
+  x: Vec2,
+  v: Vec2,
+  c: Mat2,
+  f: Mat2,
 } : FieldElem
 
 data GridCell {
-    mv: Vec2,
-    mass: ExprF,
+  mv: Vec2,
+  mass: ExprF,
 } : FieldElem
 
 // ============================================================================
@@ -107,64 +107,64 @@ data GridCell {
 // ============================================================================
 
 def runSaxpyClamp(dev: Device, x: FieldF, y: FieldF, out: FieldF, n: Int, alpha: Float, beta: Float): Void =
-    launchElements(dev, "saxpy_clamp", n, () -> {
-        let hx = useFieldF(x);
-        let hy = useFieldF(y);
-        let ho = useFieldF(out);
-        let i = threadId();
-        let v = alpha * read1F(hx, i) + beta * read1F(hy, i);
-        write1F(ho, i, kClampF(v, f32(-10.0), f32(10.0)))
-    })
+  launchElements(dev, "saxpy_clamp", n, () -> {
+    let hx = useFieldF(x);
+    let hy = useFieldF(y);
+    let ho = useFieldF(out);
+    let i = threadId();
+    let v = alpha * read1F(hx, i) + beta * read1F(hy, i);
+    write1F(ho, i, kClampF(v, f32(-10.0), f32(10.0)))
+  })
 
 def testZeroRecompileAndLosslessInt(dev: Device, tag: String): Void = {
-    let n1 = 128;
-    let x1 = field1DF(dev, n1);
-    let y1 = field1DF(dev, n1);
-    let o1 = field1DF(dev, n1);
-    let i = cellNew(0);
-    while (cellGet(i) < n1) {
-        let idx = cellGet(i);
-        fieldSet1F(x1, idx, intToFloat(idx) * 0.1);
-        fieldSet1F(y1, idx, 1.0);
-        cellSet(i, idx + 1)
-    };
-    runSaxpyClamp(dev, x1, y1, o1, n1, 2.0, 0.5);
-    sync(dev);
-    let cAfterFirst = totalCompileCount();
-    let hBeforeSecond = totalCacheHits();
+  let n1 = 128;
+  let x1 = field1DF(dev, n1);
+  let y1 = field1DF(dev, n1);
+  let o1 = field1DF(dev, n1);
+  let i = cellNew(0);
+  while (cellGet(i) < n1) {
+    let idx = cellGet(i);
+    fieldSet1F(x1, idx, intToFloat(idx) * 0.1);
+    fieldSet1F(y1, idx, 1.0);
+    cellSet(i, idx + 1)
+  };
+  runSaxpyClamp(dev, x1, y1, o1, n1, 2.0, 0.5);
+  sync(dev);
+  let cAfterFirst = totalCompileCount();
+  let hBeforeSecond = totalCacheHits();
 
-    // Change BOTH shape (128 -> 256) and scalar hyperparameters -> 0 recompilations!
-    let n2 = 256;
-    let x2 = field1DF(dev, n2);
-    let y2 = field1DF(dev, n2);
-    let o2 = field1DF(dev, n2);
-    let j = cellNew(0);
-    while (cellGet(j) < n2) {
-        let idx = cellGet(j);
-        fieldSet1F(x2, idx, intToFloat(idx) * 0.05);
-        fieldSet1F(y2, idx, -2.0);
-        cellSet(j, idx + 1)
-    };
-    runSaxpyClamp(dev, x2, y2, o2, n2, 3.0, 1.5);
-    sync(dev);
-    let zeroRecompile = (totalCompileCount() == cAfterFirst) && (totalCacheHits() > hBeforeSecond);
+  // Change BOTH shape (128 -> 256) and scalar hyperparameters -> 0 recompilations!
+  let n2 = 256;
+  let x2 = field1DF(dev, n2);
+  let y2 = field1DF(dev, n2);
+  let o2 = field1DF(dev, n2);
+  let j = cellNew(0);
+  while (cellGet(j) < n2) {
+    let idx = cellGet(j);
+    fieldSet1F(x2, idx, intToFloat(idx) * 0.05);
+    fieldSet1F(y2, idx, -2.0);
+    cellSet(j, idx + 1)
+  };
+  runSaxpyClamp(dev, x2, y2, o2, n2, 3.0, 1.5);
+  sync(dev);
+  let zeroRecompile = (totalCompileCount() == cAfterFirst) && (totalCacheHits() > hBeforeSecond);
 
-    // Test lossless >2^24 32-bit int uniform (100_000_007 cannot be represented exactly in float32!)
-    let bigInt = 100_000_007;
-    let outI = field1DI(dev, 8);
-    launchElements(dev, "lossless_i32", 8, () -> {
-        let ho = useFieldI(outI);
-        let tid = threadId();
-        write1I(ho, tid, paramI32(bigInt) + tid)
-    });
-    sync(dev);
+  // Test lossless >2^24 32-bit int uniform (100_000_007 cannot be represented exactly in float32!)
+  let bigInt = 100_000_007;
+  let outI = field1DI(dev, 8);
+  launchElements(dev, "lossless_i32", 8, () -> {
+    let ho = useFieldI(outI);
+    let tid = threadId();
+    write1I(ho, tid, paramI32(bigInt) + tid)
+  });
+  sync(dev);
 
-    let ok1 = approxEq(fieldGet1F(o1, 10), 2.5, 1.0e-4) && approxEq(fieldGet1F(o1, 100), 10.0, 1.0e-4);
-    let ok2 = approxEq(fieldGet1F(o2, 20), 0.0, 1.0e-4) && approxEq(fieldGet1F(o2, 200), 10.0, 1.0e-4);
-    let losslessInt = (fieldGet1I(outI, 0) == bigInt) && (fieldGet1I(outI, 7) == bigInt + 7);
-    check(tag + " saxpy_clamp values", ok1 && ok2);
-    check(tag + " zero-recompile on shape+scalar change", zeroRecompile);
-    check(tag + " lossless 32-bit int uniform (>2^24)", losslessInt)
+  let ok1 = approxEq(fieldGet1F(o1, 10), 2.5, 1.0e-4) && approxEq(fieldGet1F(o1, 100), 10.0, 1.0e-4);
+  let ok2 = approxEq(fieldGet1F(o2, 20), 0.0, 1.0e-4) && approxEq(fieldGet1F(o2, 200), 10.0, 1.0e-4);
+  let losslessInt = (fieldGet1I(outI, 0) == bigInt) && (fieldGet1I(outI, 7) == bigInt + 7);
+  check(tag + " saxpy_clamp values", ok1 && ok2);
+  check(tag + " zero-recompile on shape+scalar change", zeroRecompile);
+  check(tag + " lossless 32-bit int uniform (>2^24)", losslessInt)
 }
 
 // ============================================================================
@@ -172,29 +172,29 @@ def testZeroRecompileAndLosslessInt(dev: Device, tag: String): Void = {
 // ============================================================================
 
 def testAtomicScatter(dev: Device, tag: String): Void = {
-    let n = 4096;
-    let nBuckets = 16;
-    let buckets = field1DF(dev, nBuckets);
-    fieldZeroF(buckets);
+  let n = 4096;
+  let nBuckets = 16;
+  let buckets = field1DF(dev, nBuckets);
+  fieldZeroF(buckets);
 
-    launchElements(dev, "atomic_scatter", n, () -> {
-        let hb = useFieldF(buckets);
-        let tid = threadId();
-        let bucket = modI(tid, i32(nBuckets));
-        let val = i2f(bucket + 1) * 0.25;
-        atomicAdd1F(hb, bucket, val)
-    });
-    sync(dev);
+  launchElements(dev, "atomic_scatter", n, () -> {
+    let hb = useFieldF(buckets);
+    let tid = threadId();
+    let bucket = modI(tid, i32(nBuckets));
+    let val = i2f(bucket + 1) * 0.25;
+    atomicAdd1F(hb, bucket, val)
+  });
+  sync(dev);
 
-    let ok = cellNew(true);
-    let k = cellNew(0);
-    while (cellGet(k) < nBuckets) {
-        let bk = cellGet(k);
-        let expected = 256.0 * intToFloat(bk + 1) * 0.25;
-        if (!approxEq(fieldGet1F(buckets, bk), expected, 1.0e-2)) cellSet(ok, false) else ();
-        cellSet(k, bk + 1)
-    };
-    check(tag + " float32 atomicAdd scatter-reduce (4096 -> 16 buckets)", cellGet(ok))
+  let ok = cellNew(true);
+  let k = cellNew(0);
+  while (cellGet(k) < nBuckets) {
+    let bk = cellGet(k);
+    let expected = 256.0 * intToFloat(bk + 1) * 0.25;
+    if (!approxEq(fieldGet1F(buckets, bk), expected, 1.0e-2)) cellSet(ok, false) else ();
+    cellSet(k, bk + 1)
+  };
+  check(tag + " float32 atomicAdd scatter-reduce (4096 -> 16 buckets)", cellGet(ok))
 }
 
 // ============================================================================
@@ -202,58 +202,58 @@ def testAtomicScatter(dev: Device, tag: String): Void = {
 // ============================================================================
 
 def runParticleLayoutTest(dev: Device, layout: LayoutKind): Float = {
-    let n = 64;
-    let dt = 0.02;
-    let pf: StructField SimpleParticle = structField1D(dev, layout, n, 4);
-    let i = cellNew(0);
-    while (cellGet(i) < n) {
-        let idx = cellGet(i);
-        sfSet1(pf, idx, 0, intToFloat(idx) * 0.01);
-        sfSet1(pf, idx, 1, 0.5 + intToFloat(idx) * 0.005);
-        sfSet1(pf, idx, 2, 0.2);
-        sfSet1(pf, idx, 3, 0.0);
-        cellSet(i, idx + 1)
-    };
+  let n = 64;
+  let dt = 0.02;
+  let pf: StructField SimpleParticle = structField1D(dev, layout, n, 4);
+  let i = cellNew(0);
+  while (cellGet(i) < n) {
+    let idx = cellGet(i);
+    sfSet1(pf, idx, 0, intToFloat(idx) * 0.01);
+    sfSet1(pf, idx, 1, 0.5 + intToFloat(idx) * 0.005);
+    sfSet1(pf, idx, 2, 0.2);
+    sfSet1(pf, idx, 3, 0.0);
+    cellSet(i, idx + 1)
+  };
 
-    // Compile ONCE, dispatch 20 times in hot loop!
-    let kStep = compileElements(dev, "adt_particle_step", n, () -> {
-        let hp = useStruct(pf);
-        let idx = threadId();
-        let p: SimpleParticle = read1(hp, idx);
-        let nvy = varNewF(p.vel.y - 9.8 * dt);
-        let npx = p.pos.x + p.vel.x * dt;
-        let npy = varNewF(p.pos.y + varGetF(nvy) * dt);
-        ifThen(ltF(varGetF(npy), f32(0.0)), () -> {
-            varSetF(npy, f32(0.0));
-            varSetF(nvy, -varGetF(nvy) * 0.5)
-        });
-        write1(hp, idx, SimpleParticle {
-            pos: vec2(npx, varGetF(npy)),
-            vel: vec2(p.vel.x, varGetF(nvy)),
-        })
+  // Compile ONCE, dispatch 20 times in hot loop!
+  let kStep = compileElements(dev, "adt_particle_step", n, () -> {
+    let hp = useStruct(pf);
+    let idx = threadId();
+    let p: SimpleParticle = read1(hp, idx);
+    let nvy = varNewF(p.vel.y - 9.8 * dt);
+    let npx = p.pos.x + p.vel.x * dt;
+    let npy = varNewF(p.pos.y + varGetF(nvy) * dt);
+    ifThen(ltF(varGetF(npy), f32(0.0)), () -> {
+      varSetF(npy, f32(0.0));
+      varSetF(nvy, -varGetF(nvy) * 0.5)
     });
+    write1(hp, idx, SimpleParticle {
+      pos: vec2(npx, varGetF(npy)),
+      vel: vec2(p.vel.x, varGetF(nvy)),
+    })
+  });
 
-    let s = cellNew(0);
-    while (cellGet(s) < 20) {
-        dispatch(kStep);
-        cellSet(s, cellGet(s) + 1)
-    };
-    sync(dev);
+  let s = cellNew(0);
+  while (cellGet(s) < 20) {
+    dispatch(kStep);
+    cellSet(s, cellGet(s) + 1)
+  };
+  sync(dev);
 
-    let sumY = cellNew(0.0);
-    let j = cellNew(0);
-    while (cellGet(j) < n) {
-        cellSet(sumY, cellGet(sumY) + sfGet1(pf, cellGet(j), 1));
-        cellSet(j, cellGet(j) + 1)
-    };
-    cellGet(sumY)
+  let sumY = cellNew(0.0);
+  let j = cellNew(0);
+  while (cellGet(j) < n) {
+    cellSet(sumY, cellGet(sumY) + sfGet1(pf, cellGet(j), 1));
+    cellSet(j, cellGet(j) + 1)
+  };
+  cellGet(sumY)
 }
 
 def testLayoutDecoupling(dev: Device, tag: String): Float = {
-    let sumSoa = runParticleLayoutTest(dev, SoA);
-    let sumAos = runParticleLayoutTest(dev, AoS);
-    check(tag + " Generic ADT SNode SoA == AoS", approxEq(sumSoa, sumAos, 1.0e-4));
-    sumSoa
+  let sumSoa = runParticleLayoutTest(dev, SoA);
+  let sumAos = runParticleLayoutTest(dev, AoS);
+  check(tag + " Generic ADT SNode SoA == AoS", approxEq(sumSoa, sumAos, 1.0e-4));
+  sumSoa
 }
 
 // ============================================================================
@@ -261,59 +261,59 @@ def testLayoutDecoupling(dev: Device, tag: String): Float = {
 // ============================================================================
 
 def testTiledReduction(dev: Device, tag: String): Void = {
-    let nBlocks = 8;
-    let blockSize = 64;
-    let n = nBlocks * blockSize;
-    let inp = field1DF(dev, n);
-    let outSum = field1DF(dev, nBlocks);
-    let i = cellNew(0);
-    while (cellGet(i) < n) {
-        let idx = cellGet(i);
-        fieldSet1F(inp, idx, intToFloat((idx % 17) + 1) * 0.5);
-        cellSet(i, idx + 1)
-    };
+  let nBlocks = 8;
+  let blockSize = 64;
+  let n = nBlocks * blockSize;
+  let inp = field1DF(dev, n);
+  let outSum = field1DF(dev, nBlocks);
+  let i = cellNew(0);
+  while (cellGet(i) < n) {
+    let idx = cellGet(i);
+    fieldSet1F(inp, idx, intToFloat((idx % 17) + 1) * 0.5);
+    cellSet(i, idx + 1)
+  };
 
-    launchTiled(dev, "tiled_block_sum", nBlocks, blockSize, () -> {
-        let hi = useFieldF(inp);
-        let ho = useFieldF(outSum);
-        let sh = sharedNewF(blockSize);
-        let tid = threadId();
-        let lid = localId();
-        let bid = blockId();
-        sharedWriteF(sh, lid, read1F(hi, tid));
-        barrier();
+  launchTiled(dev, "tiled_block_sum", nBlocks, blockSize, () -> {
+    let hi = useFieldF(inp);
+    let ho = useFieldF(outSum);
+    let sh = sharedNewF(blockSize);
+    let tid = threadId();
+    let lid = localId();
+    let bid = blockId();
+    sharedWriteF(sh, lid, read1F(hi, tid));
+    barrier();
 
-        let stride = varNewI(i32(blockSize / 2));
-        whileLoop(() -> ltI(i32(0), varGetI(stride)), () -> {
-            let s = varGetI(stride);
-            ifThen(ltI(lid, s), () -> {
-                sharedWriteF(sh, lid, sharedReadF(sh, lid) + sharedReadF(sh, lid + s))
-            });
-            barrier();
-            varSetI(stride, s / 2)
-        });
-
-        ifThen(eqI(lid, i32(0)), () -> {
-            write1F(ho, bid, sharedReadF(sh, i32(0)))
-        })
+    let stride = varNewI(i32(blockSize / 2));
+    whileLoop(() -> ltI(i32(0), varGetI(stride)), () -> {
+      let s = varGetI(stride);
+      ifThen(ltI(lid, s), () -> {
+        sharedWriteF(sh, lid, sharedReadF(sh, lid) + sharedReadF(sh, lid + s))
+      });
+      barrier();
+      varSetI(stride, s / 2)
     });
-    sync(dev);
 
-    let ok = cellNew(true);
-    let bk = cellNew(0);
-    while (cellGet(bk) < nBlocks) {
-        let bIdx = cellGet(bk);
-        let expected = cellNew(0.0);
-        let t = cellNew(0);
-        while (cellGet(t) < blockSize) {
-            let gIdx = bIdx * blockSize + cellGet(t);
-            cellSet(expected, cellGet(expected) + intToFloat((gIdx % 17) + 1) * 0.5);
-            cellSet(t, cellGet(t) + 1)
-        };
-        if (!approxEq(fieldGet1F(outSum, bIdx), cellGet(expected), 1.0e-3)) cellSet(ok, false) else ();
-        cellSet(bk, bIdx + 1)
+    ifThen(eqI(lid, i32(0)), () -> {
+      write1F(ho, bid, sharedReadF(sh, i32(0)))
+    })
+  });
+  sync(dev);
+
+  let ok = cellNew(true);
+  let bk = cellNew(0);
+  while (cellGet(bk) < nBlocks) {
+    let bIdx = cellGet(bk);
+    let expected = cellNew(0.0);
+    let t = cellNew(0);
+    while (cellGet(t) < blockSize) {
+      let gIdx = bIdx * blockSize + cellGet(t);
+      cellSet(expected, cellGet(expected) + intToFloat((gIdx % 17) + 1) * 0.5);
+      cellSet(t, cellGet(t) + 1)
     };
-    check(tag + " sharedMem + barrier() tiled tree reduction (8x64)", cellGet(ok))
+    if (!approxEq(fieldGet1F(outSum, bIdx), cellGet(expected), 1.0e-3)) cellSet(ok, false) else ();
+    cellSet(bk, bIdx + 1)
+  };
+  check(tag + " sharedMem + barrier() tiled tree reduction (8x64)", cellGet(ok))
 }
 
 // ============================================================================
@@ -321,185 +321,185 @@ def testTiledReduction(dev: Device, tag: String): Void = {
 // ============================================================================
 
 def runMpm88(dev: Device, layout: LayoutKind, nSteps: Int): (Float, Float, Bool, Int) = {
-    let nGrid = 32;
-    let dx = 1.0 / intToFloat(nGrid);
-    let invDx = intToFloat(nGrid);
-    let dt = 2.0e-4;
-    let pVol = (dx * 0.5) * (dx * 0.5);
-    let pMass = pVol * 1.0;
-    let eYoung = 400.0;
-    let nu = 0.2;
-    let mu0 = eYoung / (2.0 * (1.0 + nu));
-    let lam0 = eYoung * nu / ((1.0 + nu) * (1.0 - 2.0 * nu));
+  let nGrid = 32;
+  let dx = 1.0 / intToFloat(nGrid);
+  let invDx = intToFloat(nGrid);
+  let dt = 2.0e-4;
+  let pVol = (dx * 0.5) * (dx * 0.5);
+  let pMass = pVol * 1.0;
+  let eYoung = 400.0;
+  let nu = 0.2;
+  let mu0 = eYoung / (2.0 * (1.0 + nu));
+  let lam0 = eYoung * nu / ((1.0 + nu) * (1.0 - 2.0 * nu));
 
-    let side = 16;
-    let nParticles = side * side;
-    let particles: StructField MpmParticle = structField1D(dev, layout, nParticles, 12);
-    let grid: StructField GridCell = structField2D(dev, layout, nGrid, nGrid, 3);
+  let side = 16;
+  let nParticles = side * side;
+  let particles: StructField MpmParticle = structField1D(dev, layout, nParticles, 12);
+  let grid: StructField GridCell = structField2D(dev, layout, nGrid, nGrid, 3);
 
-    let pyi = cellNew(0);
-    while (cellGet(pyi) < side) {
-        let pxi = cellNew(0);
-        while (cellGet(pxi) < side) {
-            let pid = cellGet(pyi) * side + cellGet(pxi);
-            sfSet1(particles, pid, 0, 0.35 + intToFloat(cellGet(pxi)) * (0.30 / intToFloat(side)));
-            sfSet1(particles, pid, 1, 0.45 + intToFloat(cellGet(pyi)) * (0.30 / intToFloat(side)));
-            sfSet1(particles, pid, 2, 0.0);
-            sfSet1(particles, pid, 3, -0.5);
-            sfSet1(particles, pid, 8, 1.0);
-            sfSet1(particles, pid, 9, 0.0);
-            sfSet1(particles, pid, 10, 0.0);
-            sfSet1(particles, pid, 11, 1.0);
-            cellSet(pxi, cellGet(pxi) + 1)
-        };
-        cellSet(pyi, cellGet(pyi) + 1)
+  let pyi = cellNew(0);
+  while (cellGet(pyi) < side) {
+    let pxi = cellNew(0);
+    while (cellGet(pxi) < side) {
+      let pid = cellGet(pyi) * side + cellGet(pxi);
+      sfSet1(particles, pid, 0, 0.35 + intToFloat(cellGet(pxi)) * (0.30 / intToFloat(side)));
+      sfSet1(particles, pid, 1, 0.45 + intToFloat(cellGet(pyi)) * (0.30 / intToFloat(side)));
+      sfSet1(particles, pid, 2, 0.0);
+      sfSet1(particles, pid, 3, -0.5);
+      sfSet1(particles, pid, 8, 1.0);
+      sfSet1(particles, pid, 9, 0.0);
+      sfSet1(particles, pid, 10, 0.0);
+      sfSet1(particles, pid, 11, 1.0);
+      cellSet(pxi, cellGet(pxi) + 1)
     };
+    cellSet(pyi, cellGet(pyi) + 1)
+  };
 
-    let tracesBefore = totalTraceCount();
+  let tracesBefore = totalTraceCount();
 
-    // Compile all 4 kernels ONCE before the simulation loop!
-    let kClear = compileElements(dev, "mpm_clear_grid", nGrid * nGrid, () -> {
-        let hg = useStruct(grid);
-        let tid = threadId();
-        write2(hg, tid / nGrid, modI(tid, i32(nGrid)), GridCell { mv: vec2Zero(), mass: f32(0.0) })
+  // Compile all 4 kernels ONCE before the simulation loop!
+  let kClear = compileElements(dev, "mpm_clear_grid", nGrid * nGrid, () -> {
+    let hg = useStruct(grid);
+    let tid = threadId();
+    write2(hg, tid / nGrid, modI(tid, i32(nGrid)), GridCell { mv: vec2Zero(), mass: f32(0.0) })
+  });
+
+  let kP2g = compileElements(dev, "mpm_p2g", nParticles, () -> {
+    let hp = useStruct(particles);
+    let hg = useStruct(grid);
+    let p: MpmParticle = read1(hp, threadId());
+
+    let gxF = p.x.x * invDx;
+    let gyF = p.x.y * invDx;
+    let bx = f2i(kFloor(gxF - 0.5));
+    let by = f2i(kFloor(gyF - 0.5));
+    let fx = gxF - i2f(bx);
+    let fy = gyF - i2f(by);
+
+    let wx0 = 0.5 * (1.5 - fx) * (1.5 - fx);
+    let wx1 = 0.75 - (fx - 1.0) * (fx - 1.0);
+    let wx2 = 0.5 * (fx - 0.5) * (fx - 0.5);
+    let wy0 = 0.5 * (1.5 - fy) * (1.5 - fy);
+    let wy1 = 0.75 - (fy - 1.0) * (fy - 1.0);
+    let wy2 = 0.5 * (fy - 0.5) * (fy - 0.5);
+
+    let jDet = kMaxF(mat2Det(p.f), f32(0.2));
+    let fInvT = mat2InvT(p.f);
+    let pStress = mu0 * (p.f - fInvT) + (lam0 * kLog(jDet)) * fInvT;
+    let affine = (-dt * pVol * 4.0 * invDx * invDx) * (pStress * mat2Transpose(p.f)) + pMass * p.c;
+
+    forRange(0, 3, (ii) -> {
+      let wx = selectF(eqI(ii, i32(0)), wx0, selectF(eqI(ii, i32(1)), wx1, wx2));
+      forRange(0, 3, (jj) -> {
+        let wy = selectF(eqI(jj, i32(0)), wy0, selectF(eqI(jj, i32(1)), wy1, wy2));
+        let w = wx * wy;
+        let dpos = vec2((i2f(ii) - fx) * dx, (i2f(jj) - fy) * dx);
+        let mv = (pMass * p.v + affine * dpos) * w;
+        atomicAdd2(hg, bx + ii, by + jj, GridCell { mv: mv, mass: w * pMass })
+      })
+    })
+  });
+
+  let kGridOp = compileElements(dev, "mpm_grid_op", nGrid * nGrid, () -> {
+    let hg = useStruct(grid);
+    let tid = threadId();
+    let gx = tid / nGrid;
+    let gy = modI(tid, i32(nGrid));
+    let gcell: GridCell = read2(hg, gx, gy);
+    ifThen(gtF(gcell.mass, f32(0.0)), () -> {
+      let vx = varNewF(gcell.mv.x / gcell.mass);
+      let vy = varNewF(gcell.mv.y / gcell.mass - dt * 9.8);
+      let bound = i32(3);
+      let hiB = i32(nGrid - 3);
+      ifThen(andB(ltI(gx, bound), ltF(varGetF(vx), f32(0.0))), () -> varSetF(vx, f32(0.0)));
+      ifThen(andB(geI(gx, hiB), gtF(varGetF(vx), f32(0.0))), () -> varSetF(vx, f32(0.0)));
+      ifThen(andB(ltI(gy, bound), ltF(varGetF(vy), f32(0.0))), () -> varSetF(vy, f32(0.0)));
+      ifThen(andB(geI(gy, hiB), gtF(varGetF(vy), f32(0.0))), () -> varSetF(vy, f32(0.0)));
+      write2(hg, gx, gy, GridCell { mv: vec2(varGetF(vx), varGetF(vy)), mass: gcell.mass })
+    })
+  });
+
+  let kG2p = compileElements(dev, "mpm_g2p", nParticles, () -> {
+    let hp = useStruct(particles);
+    let hg = useStruct(grid);
+    let idx = threadId();
+    let p: MpmParticle = read1(hp, idx);
+
+    let gxF = p.x.x * invDx;
+    let gyF = p.x.y * invDx;
+    let bx = f2i(kFloor(gxF - 0.5));
+    let by = f2i(kFloor(gyF - 0.5));
+    let fx = gxF - i2f(bx);
+    let fy = gyF - i2f(by);
+
+    let wx0 = 0.5 * (1.5 - fx) * (1.5 - fx);
+    let wx1 = 0.75 - (fx - 1.0) * (fx - 1.0);
+    let wx2 = 0.5 * (fx - 0.5) * (fx - 0.5);
+    let wy0 = 0.5 * (1.5 - fy) * (1.5 - fy);
+    let wy1 = 0.75 - (fy - 1.0) * (fy - 1.0);
+    let wy2 = 0.5 * (fy - 0.5) * (fy - 0.5);
+
+    let nvx = varNewF(f32(0.0));
+    let nvy = varNewF(f32(0.0));
+    let c00 = varNewF(f32(0.0));
+    let c01 = varNewF(f32(0.0));
+    let c10 = varNewF(f32(0.0));
+    let c11 = varNewF(f32(0.0));
+
+    forRange(0, 3, (ii) -> {
+      let wx = selectF(eqI(ii, i32(0)), wx0, selectF(eqI(ii, i32(1)), wx1, wx2));
+      forRange(0, 3, (jj) -> {
+        let wy = selectF(eqI(jj, i32(0)), wy0, selectF(eqI(jj, i32(1)), wy1, wy2));
+        let w = wx * wy;
+        let gCell: GridCell = read2(hg, bx + ii, by + jj);
+        let dpos = vec2(i2f(ii) - fx, i2f(jj) - fy);
+        varAddF(nvx, w * gCell.mv.x);
+        varAddF(nvy, w * gCell.mv.y);
+        let term = (4.0 * invDx * w) * outer2(gCell.mv, dpos);
+        varAddF(c00, term.m00);
+        varAddF(c01, term.m01);
+        varAddF(c10, term.m10);
+        varAddF(c11, term.m11)
+      })
     });
 
-    let kP2g = compileElements(dev, "mpm_p2g", nParticles, () -> {
-        let hp = useStruct(particles);
-        let hg = useStruct(grid);
-        let p: MpmParticle = read1(hp, threadId());
+    let newV = vec2(varGetF(nvx), varGetF(nvy));
+    let newC = mat2(varGetF(c00), varGetF(c01), varGetF(c10), varGetF(c11));
+    write1(hp, idx, MpmParticle {
+      x: p.x + dt * newV,
+      v: newV,
+      c: newC,
+      f: (mat2Identity() + dt * newC) * p.f,
+    })
+  });
 
-        let gxF = p.x.x * invDx;
-        let gyF = p.x.y * invDx;
-        let bx = f2i(kFloor(gxF - 0.5));
-        let by = f2i(kFloor(gyF - 0.5));
-        let fx = gxF - i2f(bx);
-        let fy = gyF - i2f(by);
+  // Hot simulation loop: ZERO tracing, ZERO hashing, ZERO allocations!
+  let step = cellNew(0);
+  while (cellGet(step) < nSteps) {
+    dispatch(kClear);
+    dispatch(kP2g);
+    dispatch(kGridOp);
+    dispatch(kG2p);
+    cellSet(step, cellGet(step) + 1)
+  };
+  sync(dev);
+  let tracesUsed = totalTraceCount() - tracesBefore;
 
-        let wx0 = 0.5 * (1.5 - fx) * (1.5 - fx);
-        let wx1 = 0.75 - (fx - 1.0) * (fx - 1.0);
-        let wx2 = 0.5 * (fx - 0.5) * (fx - 0.5);
-        let wy0 = 0.5 * (1.5 - fy) * (1.5 - fy);
-        let wy1 = 0.75 - (fy - 1.0) * (fy - 1.0);
-        let wy2 = 0.5 * (fy - 0.5) * (fy - 0.5);
-
-        let jDet = kMaxF(mat2Det(p.f), f32(0.2));
-        let fInvT = mat2InvT(p.f);
-        let pStress = mu0 * (p.f - fInvT) + (lam0 * kLog(jDet)) * fInvT;
-        let affine = (-dt * pVol * 4.0 * invDx * invDx) * (pStress * mat2Transpose(p.f)) + pMass * p.c;
-
-        forRange(0, 3, (ii) -> {
-            let wx = selectF(eqI(ii, i32(0)), wx0, selectF(eqI(ii, i32(1)), wx1, wx2));
-            forRange(0, 3, (jj) -> {
-                let wy = selectF(eqI(jj, i32(0)), wy0, selectF(eqI(jj, i32(1)), wy1, wy2));
-                let w = wx * wy;
-                let dpos = vec2((i2f(ii) - fx) * dx, (i2f(jj) - fy) * dx);
-                let mv = (pMass * p.v + affine * dpos) * w;
-                atomicAdd2(hg, bx + ii, by + jj, GridCell { mv: mv, mass: w * pMass })
-            })
-        })
-    });
-
-    let kGridOp = compileElements(dev, "mpm_grid_op", nGrid * nGrid, () -> {
-        let hg = useStruct(grid);
-        let tid = threadId();
-        let gx = tid / nGrid;
-        let gy = modI(tid, i32(nGrid));
-        let gcell: GridCell = read2(hg, gx, gy);
-        ifThen(gtF(gcell.mass, f32(0.0)), () -> {
-            let vx = varNewF(gcell.mv.x / gcell.mass);
-            let vy = varNewF(gcell.mv.y / gcell.mass - dt * 9.8);
-            let bound = i32(3);
-            let hiB = i32(nGrid - 3);
-            ifThen(andB(ltI(gx, bound), ltF(varGetF(vx), f32(0.0))), () -> varSetF(vx, f32(0.0)));
-            ifThen(andB(geI(gx, hiB), gtF(varGetF(vx), f32(0.0))), () -> varSetF(vx, f32(0.0)));
-            ifThen(andB(ltI(gy, bound), ltF(varGetF(vy), f32(0.0))), () -> varSetF(vy, f32(0.0)));
-            ifThen(andB(geI(gy, hiB), gtF(varGetF(vy), f32(0.0))), () -> varSetF(vy, f32(0.0)));
-            write2(hg, gx, gy, GridCell { mv: vec2(varGetF(vx), varGetF(vy)), mass: gcell.mass })
-        })
-    });
-
-    let kG2p = compileElements(dev, "mpm_g2p", nParticles, () -> {
-        let hp = useStruct(particles);
-        let hg = useStruct(grid);
-        let idx = threadId();
-        let p: MpmParticle = read1(hp, idx);
-
-        let gxF = p.x.x * invDx;
-        let gyF = p.x.y * invDx;
-        let bx = f2i(kFloor(gxF - 0.5));
-        let by = f2i(kFloor(gyF - 0.5));
-        let fx = gxF - i2f(bx);
-        let fy = gyF - i2f(by);
-
-        let wx0 = 0.5 * (1.5 - fx) * (1.5 - fx);
-        let wx1 = 0.75 - (fx - 1.0) * (fx - 1.0);
-        let wx2 = 0.5 * (fx - 0.5) * (fx - 0.5);
-        let wy0 = 0.5 * (1.5 - fy) * (1.5 - fy);
-        let wy1 = 0.75 - (fy - 1.0) * (fy - 1.0);
-        let wy2 = 0.5 * (fy - 0.5) * (fy - 0.5);
-
-        let nvx = varNewF(f32(0.0));
-        let nvy = varNewF(f32(0.0));
-        let c00 = varNewF(f32(0.0));
-        let c01 = varNewF(f32(0.0));
-        let c10 = varNewF(f32(0.0));
-        let c11 = varNewF(f32(0.0));
-
-        forRange(0, 3, (ii) -> {
-            let wx = selectF(eqI(ii, i32(0)), wx0, selectF(eqI(ii, i32(1)), wx1, wx2));
-            forRange(0, 3, (jj) -> {
-                let wy = selectF(eqI(jj, i32(0)), wy0, selectF(eqI(jj, i32(1)), wy1, wy2));
-                let w = wx * wy;
-                let gCell: GridCell = read2(hg, bx + ii, by + jj);
-                let dpos = vec2(i2f(ii) - fx, i2f(jj) - fy);
-                varAddF(nvx, w * gCell.mv.x);
-                varAddF(nvy, w * gCell.mv.y);
-                let term = (4.0 * invDx * w) * outer2(gCell.mv, dpos);
-                varAddF(c00, term.m00);
-                varAddF(c01, term.m01);
-                varAddF(c10, term.m10);
-                varAddF(c11, term.m11)
-            })
-        });
-
-        let newV = vec2(varGetF(nvx), varGetF(nvy));
-        let newC = mat2(varGetF(c00), varGetF(c01), varGetF(c10), varGetF(c11));
-        write1(hp, idx, MpmParticle {
-            x: p.x + dt * newV,
-            v: newV,
-            c: newC,
-            f: (mat2Identity() + dt * newC) * p.f,
-        })
-    });
-
-    // Hot simulation loop: ZERO tracing, ZERO hashing, ZERO allocations!
-    let step = cellNew(0);
-    while (cellGet(step) < nSteps) {
-        dispatch(kClear);
-        dispatch(kP2g);
-        dispatch(kGridOp);
-        dispatch(kG2p);
-        cellSet(step, cellGet(step) + 1)
-    };
-    sync(dev);
-    let tracesUsed = totalTraceCount() - tracesBefore;
-
-    let sumY = cellNew(0.0);
-    let sumVy = cellNew(0.0);
-    let allInBounds = cellNew(true);
-    let k = cellNew(0);
-    while (cellGet(k) < nParticles) {
-        let pid = cellGet(k);
-        let x = sfGet1(particles, pid, 0);
-        let y = sfGet1(particles, pid, 1);
-        let vy = sfGet1(particles, pid, 3);
-        if (x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0) cellSet(allInBounds, false) else ();
-        cellSet(sumY, cellGet(sumY) + y);
-        cellSet(sumVy, cellGet(sumVy) + vy);
-        cellSet(k, pid + 1)
-    };
-    (cellGet(sumY) / intToFloat(nParticles), cellGet(sumVy) / intToFloat(nParticles), cellGet(allInBounds), tracesUsed)
+  let sumY = cellNew(0.0);
+  let sumVy = cellNew(0.0);
+  let allInBounds = cellNew(true);
+  let k = cellNew(0);
+  while (cellGet(k) < nParticles) {
+    let pid = cellGet(k);
+    let x = sfGet1(particles, pid, 0);
+    let y = sfGet1(particles, pid, 1);
+    let vy = sfGet1(particles, pid, 3);
+    if (x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0) cellSet(allInBounds, false) else ();
+    cellSet(sumY, cellGet(sumY) + y);
+    cellSet(sumVy, cellGet(sumVy) + vy);
+    cellSet(k, pid + 1)
+  };
+  (cellGet(sumY) / intToFloat(nParticles), cellGet(sumVy) / intToFloat(nParticles), cellGet(allInBounds), tracesUsed)
 }
 
 // ============================================================================
@@ -507,169 +507,169 @@ def runMpm88(dev: Device, layout: LayoutKind, nSteps: Int): (Float, Float, Bool,
 // ============================================================================
 
 def strContains(haystack: String, needle: String): Bool = {
-    let hLen = strLen(haystack);
-    let nLen = strLen(needle);
-    if (nLen == 0) true
-    else if (nLen > hLen) false
-    else {
-        let found = cellNew(false);
-        let i = cellNew(0);
-        while (cellGet(i) <= hLen - nLen && !cellGet(found)) {
-            if (strSlice(haystack, cellGet(i), cellGet(i) + nLen) == needle) cellSet(found, true) else ();
-            cellSet(i, cellGet(i) + 1)
-        };
-        cellGet(found)
-    }
+  let hLen = strLen(haystack);
+  let nLen = strLen(needle);
+  if (nLen == 0) true
+  else if (nLen > hLen) false
+  else {
+    let found = cellNew(false);
+    let i = cellNew(0);
+    while (cellGet(i) <= hLen - nLen && !cellGet(found)) {
+      if (strSlice(haystack, cellGet(i), cellGet(i) + nLen) == needle) cellSet(found, true) else ();
+      cellSet(i, cellGet(i) + 1)
+    };
+    cellGet(found)
+  }
 }
 
 def testCudaCodegen(): Void = {
-    let dummy = field1DF(Cpu, 64);
-    let src = traceToCudaSource("cuda_check", LaunchBlocks(64), () -> {
-        let h = useFieldF(dummy);
-        let sh = sharedNewF(64);
-        let lid = localId();
-        sharedWriteF(sh, lid, read1F(h, threadId()) * 2.5);
-        barrier();
-        atomicAdd1F(h, i32(0), sharedReadF(sh, lid))
-    });
-    let ok = strContains(src, "extern \"C\" __global__ void k_main")
-          && strContains(src, "struct SdrSc { unsigned int a[")
-          && strContains(src, "SdrSc sdr_sc")
-          && strContains(src, "__shared__ float sh0[64];")
-          && strContains(src, "__syncthreads();")
-          && strContains(src, "atomicAdd(&b0[")
-          && strContains(src, "__uint_as_float(sc[");
-    let noScSrc = traceToCudaSource("cuda_no_sc", LaunchBlocks(64), () -> {
-        let h = useFieldF(dummy);
-        let idx = threadId();
-        write1F(h, idx, read1F(h, idx))
-    });
-    let okNoSc = !strContains(noScSrc, "struct SdrSc") && strContains(noScSrc, "const unsigned int* sc");
-    check("M2 CUDA C codegen (global, inline SdrSc, __shared__, __syncthreads, atomicAdd, lossless sc)", ok && okNoSc)
+  let dummy = field1DF(Cpu, 64);
+  let src = traceToCudaSource("cuda_check", LaunchBlocks(64), () -> {
+    let h = useFieldF(dummy);
+    let sh = sharedNewF(64);
+    let lid = localId();
+    sharedWriteF(sh, lid, read1F(h, threadId()) * 2.5);
+    barrier();
+    atomicAdd1F(h, i32(0), sharedReadF(sh, lid))
+  });
+  let ok = strContains(src, "extern \"C\" __global__ void k_main")
+    && strContains(src, "struct SdrSc { unsigned int a[")
+    && strContains(src, "SdrSc sdr_sc")
+    && strContains(src, "__shared__ float sh0[64];")
+    && strContains(src, "__syncthreads();")
+    && strContains(src, "atomicAdd(&b0[")
+    && strContains(src, "__uint_as_float(sc[");
+  let noScSrc = traceToCudaSource("cuda_no_sc", LaunchBlocks(64), () -> {
+    let h = useFieldF(dummy);
+    let idx = threadId();
+    write1F(h, idx, read1F(h, idx))
+  });
+  let okNoSc = !strContains(noScSrc, "struct SdrSc") && strContains(noScSrc, "const unsigned int* sc");
+  check("M2 CUDA C codegen (global, inline SdrSc, __shared__, __syncthreads, atomicAdd, lossless sc)", ok && okNoSc)
 }
 
 def testZeroCopyExternalBridge(dev: Device, tag: String): Void = {
-    let extBuf = rawBufNew(dev, 32);
-    rawBufSetF32(extBuf, 5, 3.0);
-    let (d, len, cpuFp, gpuOpt) = rawBufExport(extBuf);
-    let view = field1DFFromExternal(d, len, cpuFp, gpuOpt);
+  let extBuf = rawBufNew(dev, 32);
+  rawBufSetF32(extBuf, 5, 3.0);
+  let (d, len, cpuFp, gpuOpt) = rawBufExport(extBuf);
+  let view = field1DFFromExternal(d, len, cpuFp, gpuOpt);
 
-    launchElements(dev, "ext_scale", 32, () -> {
-        let hv = useFieldF(view);
-        let i = threadId();
-        write1F(hv, i, read1F(hv, i) * 4.0 + 1.0)
-    });
-    sync(dev);
+  launchElements(dev, "ext_scale", 32, () -> {
+    let hv = useFieldF(view);
+    let i = threadId();
+    write1F(hv, i, read1F(hv, i) * 4.0 + 1.0)
+  });
+  sync(dev);
 
-    // Mutation through `view` must be immediately visible in `extBuf` with zero copies!
-    check(tag + " M2 zero-copy external buffer view", approxEq(rawBufGetF32(extBuf, 5), 13.0, 1.0e-5))
+  // Mutation through `view` must be immediately visible in `extBuf` with zero copies!
+  check(tag + " M2 zero-copy external buffer view", approxEq(rawBufGetF32(extBuf, 5), 13.0, 1.0e-5))
 }
 
 def testCudaExternalLazyHostMirror(): Void = {
-    let fakeDevFp = foreignPtrAlloc(intToI64(8));
-    let expectedPtr = fpRawI64(fakeDevFp);
-    let hugeCount = 268435456; // 256M * 4B = 1 GiB (would OOM/stall if eagerly allocated on host)
+  let fakeDevFp = foreignPtrAlloc(intToI64(8));
+  let expectedPtr = fpRawI64(fakeDevFp);
+  let hugeCount = 268435456; // 256M * 4B = 1 GiB (would OOM/stall if eagerly allocated on host)
 
-    let ext1 = rawBufFromExternalCuda(0, hugeCount, 4, fakeDevFp);
-    let ext2 = rawBufFromExternal(Cuda(0), hugeCount, fakeDevFp, None);
-    let fld = field1DFFromExternalCuda(0, hugeCount, fakeDevFp);
+  let ext1 = rawBufFromExternalCuda(0, hugeCount, 4, fakeDevFp);
+  let ext2 = rawBufFromExternal(Cuda(0), hugeCount, fakeDevFp, None);
+  let fld = field1DFFromExternalCuda(0, hugeCount, fakeDevFp);
 
-    rawBufSyncToDevice(ext1);
-    let exportedPtr = rawBufExportCuda(ext1);
+  rawBufSyncToDevice(ext1);
+  let exportedPtr = rawBufExportCuda(ext1);
 
-    // Repeat 16x (16 GiB logical total) to ensure zero host allocation on wrap/sync.
-    let i = cellNew(0);
-    let allLazy = cellNew(true);
-    while (cellGet(i) < 16) {
-        let tmp = rawBufFromExternalCuda(0, hugeCount, 4, fakeDevFp);
-        rawBufSyncToDevice(tmp);
-        if (rawBufHasHostMirror(tmp)) cellSet(allLazy, false) else ();
-        cellSet(i, cellGet(i) + 1)
-    };
+  // Repeat 16x (16 GiB logical total) to ensure zero host allocation on wrap/sync.
+  let i = cellNew(0);
+  let allLazy = cellNew(true);
+  while (cellGet(i) < 16) {
+    let tmp = rawBufFromExternalCuda(0, hugeCount, 4, fakeDevFp);
+    rawBufSyncToDevice(tmp);
+    if (rawBufHasHostMirror(tmp)) cellSet(allLazy, false) else ();
+    cellSet(i, cellGet(i) + 1)
+  };
 
-    // On-demand host mirror allocation caches the allocated ForeignPtr.
-    // Clear devDirty first so this host-only test never issues a D2H on a fake pointer on CUDA hosts.
-    let small = rawBufFromExternalCuda(0, 8, 4, fakeDevFp);
-    cellSet(small.devDirty, false);
-    let beforeHost = rawBufHasHostMirror(small);
-    let fp1 = rawBufHostPtr(small);
-    let afterHost = rawBufHasHostMirror(small);
-    let fp2 = rawBufHostPtr(small);
+  // On-demand host mirror allocation caches the allocated ForeignPtr.
+  // Clear devDirty first so this host-only test never issues a D2H on a fake pointer on CUDA hosts.
+  let small = rawBufFromExternalCuda(0, 8, 4, fakeDevFp);
+  cellSet(small.devDirty, false);
+  let beforeHost = rawBufHasHostMirror(small);
+  let fp1 = rawBufHostPtr(small);
+  let afterHost = rawBufHasHostMirror(small);
+  let fp2 = rawBufHostPtr(small);
 
-    let ok = !rawBufHasHostMirror(ext1) && !rawBufHasHostMirror(ext2) && !rawBufHasHostMirror(fld.buf)
-          && ext1.len == hugeCount && ext1.elemBytes == 4
-          && ext1.cudaDevPtr == expectedPtr && exportedPtr == expectedPtr
-          && cellGet(allLazy)
-          && !beforeHost && afterHost && fpRawI64(fp1) == fpRawI64(fp2);
-    check("CUDA external RawBuf lazy host mirror (zero eager alloc, cached on demand)", ok);
+  let ok = !rawBufHasHostMirror(ext1) && !rawBufHasHostMirror(ext2) && !rawBufHasHostMirror(fld.buf)
+    && ext1.len == hugeCount && ext1.elemBytes == 4
+    && ext1.cudaDevPtr == expectedPtr && exportedPtr == expectedPtr
+    && cellGet(allLazy)
+    && !beforeHost && afterHost && fpRawI64(fp1) == fpRawI64(fp2);
+  check("CUDA external RawBuf lazy host mirror (zero eager alloc, cached on demand)", ok);
 
-    // Read-only sync mode must NOT mark devDirty, while write mode marks devDirty.
-    let roBuf = rawBufFromExternalCuda(0, 8, 4, fakeDevFp);
-    cellSet(roBuf.devDirty, false);
-    rawBufSyncToDeviceMode(roBuf, false);
-    let cleanAfterRo = !cellGet(roBuf.devDirty);
-    rawBufSyncToDeviceMode(roBuf, true);
-    let dirtyAfterRw = cellGet(roBuf.devDirty);
+  // Read-only sync mode must NOT mark devDirty, while write mode marks devDirty.
+  let roBuf = rawBufFromExternalCuda(0, 8, 4, fakeDevFp);
+  cellSet(roBuf.devDirty, false);
+  rawBufSyncToDeviceMode(roBuf, false);
+  let cleanAfterRo = !cellGet(roBuf.devDirty);
+  rawBufSyncToDeviceMode(roBuf, true);
+  let dirtyAfterRw = cellGet(roBuf.devDirty);
 
-    // IR write-set analysis marks only written slots as true.
-    let srcF = field1DF(Cpu, 8);
-    let dstF = field1DF(Cpu, 8);
-    let ck = compileElements(Cpu, "rw_check", 8, () -> {
-        let hs = useFieldF(srcF);
-        let hd = useFieldF(dstF);
-        let idx = threadId();
-        write1F(hd, idx, read1F(hs, idx) + 1.0)
-    });
-    let w0 = match vecGet(ck.writtenBufs, 0) { Some(b) -> b, None -> true };
-    let w1 = match vecGet(ck.writtenBufs, 1) { Some(b) -> b, None -> false };
-    let emptyGrads: Vec RawBuf = vecNew();
-    let badGradRejected = match tryCompileWithGrad(Cpu, "bad_grad_len", 8, emptyGrads, () -> {
-        let hs = useFieldF(srcF);
-        let hd = useFieldF(dstF);
-        let idx = threadId();
-        write1F(hd, idx, read1F(hs, idx))
-    }) {
-        Err(_) -> true,
-        Ok(_) -> false,
-    };
-    check("IR write-set analysis, read-only CUDA sync & gradBufs length guard",
-          cleanAfterRo && dirtyAfterRw && !w0 && w1 && badGradRejected)
+  // IR write-set analysis marks only written slots as true.
+  let srcF = field1DF(Cpu, 8);
+  let dstF = field1DF(Cpu, 8);
+  let ck = compileElements(Cpu, "rw_check", 8, () -> {
+    let hs = useFieldF(srcF);
+    let hd = useFieldF(dstF);
+    let idx = threadId();
+    write1F(hd, idx, read1F(hs, idx) + 1.0)
+  });
+  let w0 = match vecGet(ck.writtenBufs, 0) { Some(b) -> b, None -> true };
+  let w1 = match vecGet(ck.writtenBufs, 1) { Some(b) -> b, None -> false };
+  let emptyGrads: Vec RawBuf = vecNew();
+  let badGradRejected = match tryCompileWithGrad(Cpu, "bad_grad_len", 8, emptyGrads, () -> {
+    let hs = useFieldF(srcF);
+    let hd = useFieldF(dstF);
+    let idx = threadId();
+    write1F(hd, idx, read1F(hs, idx))
+  }) {
+    Err(_) -> true,
+    Ok(_) -> false,
+  };
+  check("IR write-set analysis, read-only CUDA sync & gradBufs length guard",
+    cleanAfterRo && dirtyAfterRw && !w0 && w1 && badGradRejected)
 }
 
 def testCudaExternalLazyEndToEnd(dev: Device): Void = {
-    let extBuf = rawBufNew(dev, 32);
-    rawBufSetF32(extBuf, 5, 3.0);
-    rawBufSetF32(extBuf, 6, 2.0);
-    rawBufSyncToDevice(extBuf);
-    match extBuf.gpuOwner {
-        Some(devOwner) -> {
-            let view = field1DFFromExternalCuda(0, 32, devOwner);
-            let lazyBefore = !rawBufHasHostMirror(view.buf);
-            launchElements(dev, "ext_cuda_lazy_scale", 32, () -> {
-                let hv = useFieldF(view);
-                let idx = threadId();
-                write1F(hv, idx, read1F(hv, idx) * 4.0 + 1.0)
-            });
-            sync(dev);
-            let lazyAfterLaunch = !rawBufHasHostMirror(view.buf);
-            // Partial host write must lazily D2H first (preserving idx 5 = 13.0) and mark hostDirty.
-            fieldSet1F(view, 6, 7.0);
-            let allocAfterWrite = rawBufHasHostMirror(view.buf);
-            let preserved5 = fieldGet1F(view, 5);
-            // Next kernel launch must H2D the host write (idx 6 = 7.0 -> 29.0).
-            launchElements(dev, "ext_cuda_lazy_scale", 32, () -> {
-                let hv = useFieldF(view);
-                let idx = threadId();
-                write1F(hv, idx, read1F(hv, idx) * 4.0 + 1.0)
-            });
-            sync(dev);
-            let got6 = fieldGet1F(view, 6);
-            check("CUDA external zero-copy lazy D2H/H2D roundtrip",
-                  lazyBefore && lazyAfterLaunch && allocAfterWrite
-                  && approxEq(preserved5, 13.0, 1.0e-5) && approxEq(got6, 29.0, 1.0e-5))
-        },
-        None -> check("CUDA external zero-copy lazy D2H/H2D roundtrip (missing gpuOwner)", false),
-    }
+  let extBuf = rawBufNew(dev, 32);
+  rawBufSetF32(extBuf, 5, 3.0);
+  rawBufSetF32(extBuf, 6, 2.0);
+  rawBufSyncToDevice(extBuf);
+  match extBuf.gpuOwner {
+    Some(devOwner) -> {
+      let view = field1DFFromExternalCuda(0, 32, devOwner);
+      let lazyBefore = !rawBufHasHostMirror(view.buf);
+      launchElements(dev, "ext_cuda_lazy_scale", 32, () -> {
+        let hv = useFieldF(view);
+        let idx = threadId();
+        write1F(hv, idx, read1F(hv, idx) * 4.0 + 1.0)
+      });
+      sync(dev);
+      let lazyAfterLaunch = !rawBufHasHostMirror(view.buf);
+      // Partial host write must lazily D2H first (preserving idx 5 = 13.0) and mark hostDirty.
+      fieldSet1F(view, 6, 7.0);
+      let allocAfterWrite = rawBufHasHostMirror(view.buf);
+      let preserved5 = fieldGet1F(view, 5);
+      // Next kernel launch must H2D the host write (idx 6 = 7.0 -> 29.0).
+      launchElements(dev, "ext_cuda_lazy_scale", 32, () -> {
+        let hv = useFieldF(view);
+        let idx = threadId();
+        write1F(hv, idx, read1F(hv, idx) * 4.0 + 1.0)
+      });
+      sync(dev);
+      let got6 = fieldGet1F(view, 6);
+      check("CUDA external zero-copy lazy D2H/H2D roundtrip",
+        lazyBefore && lazyAfterLaunch && allocAfterWrite
+        && approxEq(preserved5, 13.0, 1.0e-5) && approxEq(got6, 29.0, 1.0e-5))
+    },
+    None -> check("CUDA external zero-copy lazy D2H/H2D roundtrip (missing gpuOwner)", false),
+  }
 }
 
 // ============================================================================
@@ -677,41 +677,41 @@ def testCudaExternalLazyEndToEnd(dev: Device): Void = {
 // ============================================================================
 
 def testBitmaskedSparse(dev: Device, tag: String): Void = {
-    let sf: SparseField2D GridCell = sparseField2D(dev, 8, 8, 8, 3); // 64x64 grid, 64 blocks
-    sparseClear(sf);
+  let sf: SparseField2D GridCell = sparseField2D(dev, 8, 8, 8, 3); // 64x64 grid, 64 blocks
+  sparseClear(sf);
 
-    // Scatter 3 points into 3 distinct blocks: (2,2)->blk(0,0), (20,10)->blk(2,1), (58,60)->blk(7,7)
-    launchElements(dev, "sparse_scatter", 3, () -> {
-        let hs = useSparse2D(sf);
-        let tid = threadId();
-        ifThen(eqI(tid, i32(0)), () -> sparseWrite2(hs, i32(2), i32(2), GridCell { mv: vec2(f32(1.0), f32(2.0)), mass: f32(5.0) }));
-        ifThen(eqI(tid, i32(1)), () -> sparseWrite2(hs, i32(20), i32(10), GridCell { mv: vec2(f32(3.0), f32(4.0)), mass: f32(6.0) }));
-        ifThen(eqI(tid, i32(2)), () -> sparseWrite2(hs, i32(58), i32(60), GridCell { mv: vec2(f32(7.0), f32(8.0)), mass: f32(9.0) }))
-    });
-    sync(dev);
+  // Scatter 3 points into 3 distinct blocks: (2,2)->blk(0,0), (20,10)->blk(2,1), (58,60)->blk(7,7)
+  launchElements(dev, "sparse_scatter", 3, () -> {
+    let hs = useSparse2D(sf);
+    let tid = threadId();
+    ifThen(eqI(tid, i32(0)), () -> sparseWrite2(hs, i32(2), i32(2), GridCell { mv: vec2(f32(1.0), f32(2.0)), mass: f32(5.0) }));
+    ifThen(eqI(tid, i32(1)), () -> sparseWrite2(hs, i32(20), i32(10), GridCell { mv: vec2(f32(3.0), f32(4.0)), mass: f32(6.0) }));
+    ifThen(eqI(tid, i32(2)), () -> sparseWrite2(hs, i32(58), i32(60), GridCell { mv: vec2(f32(7.0), f32(8.0)), mass: f32(9.0) }))
+  });
+  sync(dev);
 
-    let activeCnt = sparseActiveBlockCount(sf);
-    let execCounter = field1DI(dev, 1);
-    fieldZeroI(execCounter);
+  let activeCnt = sparseActiveBlockCount(sf);
+  let execCounter = field1DI(dev, 1);
+  fieldZeroI(execCounter);
 
-    // Visit all 64 blocks, but skip inactive blocks via `whenBlockActive`!
-    launchElements(dev, "sparse_active_pass", 64, () -> {
-        let hs = useSparse2D(sf);
-        let hc = useFieldI(execCounter);
-        let bIdx = threadId();
-        whenBlockActive(hs, bIdx, () -> {
-            atomicAdd1I(hc, i32(0), i32(1))
-        })
-    });
-    sync(dev);
+  // Visit all 64 blocks, but skip inactive blocks via `whenBlockActive`!
+  launchElements(dev, "sparse_active_pass", 64, () -> {
+    let hs = useSparse2D(sf);
+    let hc = useFieldI(execCounter);
+    let bIdx = threadId();
+    whenBlockActive(hs, bIdx, () -> {
+      atomicAdd1I(hc, i32(0), i32(1))
+    })
+  });
+  sync(dev);
 
-    let executedBlocks = fieldGet1I(execCounter, 0);
-    let valsOk = approxEq(sparseGet2(sf, 2, 2, 2), 5.0, 1.0e-5)
-              && approxEq(sparseGet2(sf, 20, 10, 0), 3.0, 1.0e-5)
-              && approxEq(sparseGet2(sf, 58, 60, 1), 8.0, 1.0e-5)
-              && approxEq(sparseGet2(sf, 33, 33, 2), 0.0, 1.0e-5);
-    check(tag + " M3a Bitmasked sparse active blocks == 3/64 & empty blocks skipped",
-          activeCnt == 3 && executedBlocks == 3 && valsOk)
+  let executedBlocks = fieldGet1I(execCounter, 0);
+  let valsOk = approxEq(sparseGet2(sf, 2, 2, 2), 5.0, 1.0e-5)
+    && approxEq(sparseGet2(sf, 20, 10, 0), 3.0, 1.0e-5)
+    && approxEq(sparseGet2(sf, 58, 60, 1), 8.0, 1.0e-5)
+    && approxEq(sparseGet2(sf, 33, 33, 2), 0.0, 1.0e-5);
+  check(tag + " M3a Bitmasked sparse active blocks == 3/64 & empty blocks skipped",
+    activeCnt == 3 && executedBlocks == 3 && valsOk)
 }
 
 // ============================================================================
@@ -719,81 +719,81 @@ def testBitmaskedSparse(dev: Device, tag: String): Void = {
 // ============================================================================
 
 def testAdGradcheck(dev: Device, tag: String): Void = {
-    let n = 16;
-    let x = field1DF(dev, n);
-    let y = field1DF(dev, n);
-    let gx = field1DF(dev, n);
-    let gy = field1DF(dev, n);
+  let n = 16;
+  let x = field1DF(dev, n);
+  let y = field1DF(dev, n);
+  let gx = field1DF(dev, n);
+  let gy = field1DF(dev, n);
 
-    let i = cellNew(0);
-    while (cellGet(i) < n) {
-        let idx = cellGet(i);
-        fieldSet1F(x, idx, -1.2 + intToFloat(idx) * 0.23);
-        fieldSet1F(gy, idx, 1.0); // dLoss/dy_i = 1 (Loss = sum_i y_i)
-        cellSet(i, idx + 1)
-    };
-    fieldZeroF(gx);
+  let i = cellNew(0);
+  while (cellGet(i) < n) {
+    let idx = cellGet(i);
+    fieldSet1F(x, idx, -1.2 + intToFloat(idx) * 0.23);
+    fieldSet1F(gy, idx, 1.0); // dLoss/dy_i = 1 (Loss = sum_i y_i)
+    cellSet(i, idx + 1)
+  };
+  fieldZeroF(gx);
 
-    let gradBufs: Vec RawBuf = vecNew();
-    vecPush(gradBufs, gx.buf);
-    vecPush(gradBufs, gy.buf);
+  let gradBufs: Vec RawBuf = vecNew();
+  vecPush(gradBufs, gx.buf);
+  vecPush(gradBufs, gy.buf);
 
-    // Forward kernel with sin, exp, sqrt, division, branch, AND neighbor stencil read (tests atomicAdd grad!)
-    let (kFwd, kBwd) = compileWithGrad(dev, "ad_nonlinear", n, gradBufs, () -> {
-        let hx = useFieldF(x);
-        let hy = useFieldF(y);
-        let tid = threadId();
-        let a = read1F(hx, tid);
-        let nbr = read1F(hx, modI(tid + 1, i32(n)));
-        let res = varNewF(f32(0.0));
-        ifThenElse(gtF(a, f32(0.0)),
-            () -> varSetF(res, kSin(a * 1.5) + kSqrt(a + 1.0) * nbr),
-            () -> varSetF(res, kExp(a * 0.5) / (nbr * nbr + 1.5))
-        );
-        write1F(hy, tid, varGetF(res))
-    });
+  // Forward kernel with sin, exp, sqrt, division, branch, AND neighbor stencil read (tests atomicAdd grad!)
+  let (kFwd, kBwd) = compileWithGrad(dev, "ad_nonlinear", n, gradBufs, () -> {
+    let hx = useFieldF(x);
+    let hy = useFieldF(y);
+    let tid = threadId();
+    let a = read1F(hx, tid);
+    let nbr = read1F(hx, modI(tid + 1, i32(n)));
+    let res = varNewF(f32(0.0));
+    ifThenElse(gtF(a, f32(0.0)),
+      () -> varSetF(res, kSin(a * 1.5) + kSqrt(a + 1.0) * nbr),
+      () -> varSetF(res, kExp(a * 0.5) / (nbr * nbr + 1.5))
+    );
+    write1F(hy, tid, varGetF(res))
+  });
 
+  dispatch(kFwd);
+  dispatch(kBwd);
+  sync(dev);
+
+  // Finite-difference central gradcheck for every input element x[j]
+  let eps = 1.0e-3;
+  let maxErr = cellNew(0.0);
+  let j = cellNew(0);
+  while (cellGet(j) < n) {
+    let idx = cellGet(j);
+    let orig = fieldGet1F(x, idx);
+    let analytic = fieldGet1F(gx, idx);
+
+    fieldSet1F(x, idx, orig + eps);
     dispatch(kFwd);
-    dispatch(kBwd);
     sync(dev);
-
-    // Finite-difference central gradcheck for every input element x[j]
-    let eps = 1.0e-3;
-    let maxErr = cellNew(0.0);
-    let j = cellNew(0);
-    while (cellGet(j) < n) {
-        let idx = cellGet(j);
-        let orig = fieldGet1F(x, idx);
-        let analytic = fieldGet1F(gx, idx);
-
-        fieldSet1F(x, idx, orig + eps);
-        dispatch(kFwd);
-        sync(dev);
-        let lossPlus = cellNew(0.0);
-        let k1 = cellNew(0);
-        while (cellGet(k1) < n) {
-            cellSet(lossPlus, cellGet(lossPlus) + fieldGet1F(y, cellGet(k1)));
-            cellSet(k1, cellGet(k1) + 1)
-        };
-
-        fieldSet1F(x, idx, orig - eps);
-        dispatch(kFwd);
-        sync(dev);
-        let lossMinus = cellNew(0.0);
-        let k2 = cellNew(0);
-        while (cellGet(k2) < n) {
-            cellSet(lossMinus, cellGet(lossMinus) + fieldGet1F(y, cellGet(k2)));
-            cellSet(k2, cellGet(k2) + 1)
-        };
-
-        fieldSet1F(x, idx, orig);
-        let numeric = (cellGet(lossPlus) - cellGet(lossMinus)) / (2.0 * eps);
-        let err = abs(analytic - numeric);
-        if (err > cellGet(maxErr)) cellSet(maxErr, err) else ();
-        cellSet(j, idx + 1)
+    let lossPlus = cellNew(0.0);
+    let k1 = cellNew(0);
+    while (cellGet(k1) < n) {
+      cellSet(lossPlus, cellGet(lossPlus) + fieldGet1F(y, cellGet(k1)));
+      cellSet(k1, cellGet(k1) + 1)
     };
-    check(tag + " M3b IR reverse-mode AD gradcheck (maxErr=" + floatToStr(cellGet(maxErr)) + ")",
-          cellGet(maxErr) < 2.0e-3)
+
+    fieldSet1F(x, idx, orig - eps);
+    dispatch(kFwd);
+    sync(dev);
+    let lossMinus = cellNew(0.0);
+    let k2 = cellNew(0);
+    while (cellGet(k2) < n) {
+      cellSet(lossMinus, cellGet(lossMinus) + fieldGet1F(y, cellGet(k2)));
+      cellSet(k2, cellGet(k2) + 1)
+    };
+
+    fieldSet1F(x, idx, orig);
+    let numeric = (cellGet(lossPlus) - cellGet(lossMinus)) / (2.0 * eps);
+    let err = abs(analytic - numeric);
+    if (err > cellGet(maxErr)) cellSet(maxErr, err) else ();
+    cellSet(j, idx + 1)
+  };
+  check(tag + " M3b IR reverse-mode AD gradcheck (maxErr=" + floatToStr(cellGet(maxErr)) + ")",
+    cellGet(maxErr) < 2.0e-3)
 }
 
 // ============================================================================
@@ -802,91 +802,91 @@ def testAdGradcheck(dev: Device, tag: String): Void = {
 // Optimize initial velocity `v0` so a damped projectile hits target `(targetX, targetY)`!
 
 def testDiffPhysicsInverse(dev: Device, tag: String): Void = {
-    let dt = 0.08;
-    let drag = 0.15;
-    let grav = 9.8;
-    let targetX = 2.4;
-    let targetY = 1.2;
+  let dt = 0.08;
+  let drag = 0.15;
+  let grav = 9.8;
+  let targetX = 2.4;
+  let targetY = 1.2;
 
-    // 4-element state buffer: [px, py, vx, vy]
-    let st0 = field1DF(dev, 4);
-    let st1 = field1DF(dev, 4);
-    let gSt0 = field1DF(dev, 4);
-    let gSt1 = field1DF(dev, 4);
+  // 4-element state buffer: [px, py, vx, vy]
+  let st0 = field1DF(dev, 4);
+  let st1 = field1DF(dev, 4);
+  let gSt0 = field1DF(dev, 4);
+  let gSt1 = field1DF(dev, 4);
 
-    // Initial guess for v0 = (1.0, 2.0), starting at (0.0, 0.0)
-    fieldSet1F(st0, 0, 0.0);
-    fieldSet1F(st0, 1, 0.0);
-    fieldSet1F(st0, 2, 1.0);
-    fieldSet1F(st0, 3, 2.0);
+  // Initial guess for v0 = (1.0, 2.0), starting at (0.0, 0.0)
+  fieldSet1F(st0, 0, 0.0);
+  fieldSet1F(st0, 1, 0.0);
+  fieldSet1F(st0, 2, 1.0);
+  fieldSet1F(st0, 3, 2.0);
 
-    let gradBufs: Vec RawBuf = vecNew();
-    vecPush(gradBufs, gSt0.buf);
-    vecPush(gradBufs, gSt1.buf);
+  let gradBufs: Vec RawBuf = vecNew();
+  vecPush(gradBufs, gSt0.buf);
+  vecPush(gradBufs, gSt1.buf);
 
-    // 5-step unrolled damped ballistic trajectory inside a single differentiable kernel!
-    let (kSimFwd, kSimBwd) = compileWithGrad(dev, "diff_ballistics", 1, gradBufs, () -> {
-        let h0 = useFieldF(st0);
-        let h1 = useFieldF(st1);
-        let px = varNewF(read1F(h0, i32(0)));
-        let py = varNewF(read1F(h0, i32(1)));
-        let vx = varNewF(read1F(h0, i32(2)));
-        let vy = varNewF(read1F(h0, i32(3)));
+  // 5-step unrolled damped ballistic trajectory inside a single differentiable kernel!
+  let (kSimFwd, kSimBwd) = compileWithGrad(dev, "diff_ballistics", 1, gradBufs, () -> {
+    let h0 = useFieldF(st0);
+    let h1 = useFieldF(st1);
+    let px = varNewF(read1F(h0, i32(0)));
+    let py = varNewF(read1F(h0, i32(1)));
+    let vx = varNewF(read1F(h0, i32(2)));
+    let vy = varNewF(read1F(h0, i32(3)));
 
-        // Unroll 5 nonlinear quadratic-drag steps
-        let step = cellNew(0);
-        while (cellGet(step) < 5) {
-            let curVx = varGetF(vx);
-            let curVy = varGetF(vy);
-            let speed = kSqrt(curVx * curVx + curVy * curVy + 1.0e-4);
-            let nvx = curVx - drag * speed * curVx * dt;
-            let nvy = curVy - (drag * speed * curVy + grav) * dt;
-            varSetF(vx, nvx);
-            varSetF(vy, nvy);
-            varSetF(px, varGetF(px) + nvx * dt);
-            varSetF(py, varGetF(py) + nvy * dt);
-            cellSet(step, cellGet(step) + 1)
-        };
-
-        write1F(h1, i32(0), varGetF(px));
-        write1F(h1, i32(1), varGetF(py));
-        write1F(h1, i32(2), varGetF(vx));
-        write1F(h1, i32(3), varGetF(vy))
-    });
-
-    let lr = 2.0;
-    let initLoss = cellNew(0.0);
-    let finalLoss = cellNew(0.0);
-    let it = cellNew(0);
-    while (cellGet(it) < 80) {
-        dispatch(kSimFwd);
-        sync(dev);
-        let fx = fieldGet1F(st1, 0);
-        let fy = fieldGet1F(st1, 1);
-        let dx = fx - targetX;
-        let dy = fy - targetY;
-        let loss = 0.5 * (dx * dx + dy * dy);
-        if (cellGet(it) == 0) cellSet(initLoss, loss) else ();
-        cellSet(finalLoss, loss);
-
-        // Seed dLoss/d(st1) = [fx - targetX, fy - targetY, 0, 0]
-        fieldZeroF(gSt0);
-        fieldSet1F(gSt1, 0, dx);
-        fieldSet1F(gSt1, 1, dy);
-        fieldSet1F(gSt1, 2, 0.0);
-        fieldSet1F(gSt1, 3, 0.0);
-
-        dispatch(kSimBwd);
-        sync(dev);
-
-        // Gradient descent on initial velocity (vx0, vy0)
-        fieldSet1F(st0, 2, fieldGet1F(st0, 2) - lr * fieldGet1F(gSt0, 2));
-        fieldSet1F(st0, 3, fieldGet1F(st0, 3) - lr * fieldGet1F(gSt0, 3));
-        cellSet(it, cellGet(it) + 1)
+    // Unroll 5 nonlinear quadratic-drag steps
+    let step = cellNew(0);
+    while (cellGet(step) < 5) {
+      let curVx = varGetF(vx);
+      let curVy = varGetF(vy);
+      let speed = kSqrt(curVx * curVx + curVy * curVy + 1.0e-4);
+      let nvx = curVx - drag * speed * curVx * dt;
+      let nvy = curVy - (drag * speed * curVy + grav) * dt;
+      varSetF(vx, nvx);
+      varSetF(vy, nvy);
+      varSetF(px, varGetF(px) + nvx * dt);
+      varSetF(py, varGetF(py) + nvy * dt);
+      cellSet(step, cellGet(step) + 1)
     };
 
-    check(tag + " M3b diff-physics inverse ballistics (" + floatToStr(cellGet(initLoss)) + " -> " + floatToStr(cellGet(finalLoss)) + ")",
-          cellGet(initLoss) > 1.0 && cellGet(finalLoss) < 1.0e-4)
+    write1F(h1, i32(0), varGetF(px));
+    write1F(h1, i32(1), varGetF(py));
+    write1F(h1, i32(2), varGetF(vx));
+    write1F(h1, i32(3), varGetF(vy))
+  });
+
+  let lr = 2.0;
+  let initLoss = cellNew(0.0);
+  let finalLoss = cellNew(0.0);
+  let it = cellNew(0);
+  while (cellGet(it) < 80) {
+    dispatch(kSimFwd);
+    sync(dev);
+    let fx = fieldGet1F(st1, 0);
+    let fy = fieldGet1F(st1, 1);
+    let dx = fx - targetX;
+    let dy = fy - targetY;
+    let loss = 0.5 * (dx * dx + dy * dy);
+    if (cellGet(it) == 0) cellSet(initLoss, loss) else ();
+    cellSet(finalLoss, loss);
+
+    // Seed dLoss/d(st1) = [fx - targetX, fy - targetY, 0, 0]
+    fieldZeroF(gSt0);
+    fieldSet1F(gSt1, 0, dx);
+    fieldSet1F(gSt1, 1, dy);
+    fieldSet1F(gSt1, 2, 0.0);
+    fieldSet1F(gSt1, 3, 0.0);
+
+    dispatch(kSimBwd);
+    sync(dev);
+
+    // Gradient descent on initial velocity (vx0, vy0)
+    fieldSet1F(st0, 2, fieldGet1F(st0, 2) - lr * fieldGet1F(gSt0, 2));
+    fieldSet1F(st0, 3, fieldGet1F(st0, 3) - lr * fieldGet1F(gSt0, 3));
+    cellSet(it, cellGet(it) + 1)
+  };
+
+  check(tag + " M3b diff-physics inverse ballistics (" + floatToStr(cellGet(initLoss)) + " -> " + floatToStr(cellGet(finalLoss)) + ")",
+    cellGet(initLoss) > 1.0 && cellGet(finalLoss) < 1.0e-4)
 }
 
 // ============================================================================
@@ -894,22 +894,22 @@ def testDiffPhysicsInverse(dev: Device, tag: String): Void = {
 // ============================================================================
 
 def testCanvasRender(dev: Device, tag: String): Void = {
-    let c = canvasNew(dev, 32, 32);
-    launchElements(dev, "canvas_draw_test", 1, () -> {
-        let hc = useCanvas(c);
-        canvasDrawDisk(hc, i32(16), i32(16), 3, packRgb(f32(1.0), f32(0.5), f32(0.0)))
-    });
-    sync(dev);
-    let centerPx = fieldGet1I(c.pixels, (31 - 16) * 32 + 16);
-    let r = centerPx & 255;
-    let g = (centerPx >> 8) & 255;
-    let b = (centerPx >> 16) & 255;
-    let ppmPath = "/tmp/kernel_gsa_test_" + tag + ".ppm";
-    let saved = canvasSavePpm(c, ppmPath);
-    let exists = sys.fs.fileExists(ppmPath);
-    let _ = sys.fs.removeFile(ppmPath);
-    check(tag + " M4 Canvas drawDisk + packRgb + binary PPM export",
-          r == 255 && g >= 126 && g <= 128 && b == 0 && saved && exists)
+  let c = canvasNew(dev, 32, 32);
+  launchElements(dev, "canvas_draw_test", 1, () -> {
+    let hc = useCanvas(c);
+    canvasDrawDisk(hc, i32(16), i32(16), 3, packRgb(f32(1.0), f32(0.5), f32(0.0)))
+  });
+  sync(dev);
+  let centerPx = fieldGet1I(c.pixels, (31 - 16) * 32 + 16);
+  let r = centerPx & 255;
+  let g = (centerPx >> 8) & 255;
+  let b = (centerPx >> 16) & 255;
+  let ppmPath = "/tmp/kernel_gsa_test_" + tag + ".ppm";
+  let saved = canvasSavePpm(c, ppmPath);
+  let exists = sys.fs.fileExists(ppmPath);
+  let _ = sys.fs.removeFile(ppmPath);
+  check(tag + " M4 Canvas drawDisk + packRgb + binary PPM export",
+    r == 255 && g >= 126 && g <= 128 && b == 0 && saved && exists)
 }
 
 // ============================================================================
@@ -917,891 +917,891 @@ def testCanvasRender(dev: Device, tag: String): Void = {
 // ============================================================================
 
 def testDlPrimitives(dev: Device, tag: String): Void = {
-    // 1. Zero-sharedMem 2D-Grid Warp-Reduced Fused Softmax (batch=4 x heads=3 x cols=32)
-    let bx = 4;
-    let by = 3;
-    let cols = 32;
-    let total = bx * by * cols;
-    let x = field1DF(dev, total);
-    let y = field1DF(dev, total);
-    let i = cellNew(0);
-    while (cellGet(i) < total) {
-        let idx = cellGet(i);
-        fieldSet1F(x, idx, intToFloat((idx % 13) - 6) * 0.35);
-        cellSet(i, idx + 1)
+  // 1. Zero-sharedMem 2D-Grid Warp-Reduced Fused Softmax (batch=4 x heads=3 x cols=32)
+  let bx = 4;
+  let by = 3;
+  let cols = 32;
+  let total = bx * by * cols;
+  let x = field1DF(dev, total);
+  let y = field1DF(dev, total);
+  let i = cellNew(0);
+  while (cellGet(i) < total) {
+    let idx = cellGet(i);
+    fieldSet1F(x, idx, intToFloat((idx % 13) - 6) * 0.35);
+    cellSet(i, idx + 1)
+  };
+
+  launchTiled2D(dev, "warp_softmax_2d", bx, by, cols, () -> {
+    let hx = useFieldF(x);
+    let hy = useFieldF(y);
+    let row = blockIdY() * bx + blockId();
+    let off = row * cols + localId();
+    let v = read1F(hx, off);
+    let mx = warpReduceMax(v);
+    let e = kExp(v - mx);
+    let s = warpReduceSum(e);
+    write1F(hy, off, e / s)
+  });
+  sync(dev);
+
+  let smOk = cellNew(true);
+  let r = cellNew(0);
+  while (cellGet(r) < bx * by) {
+    let rowSum = cellNew(0.0);
+    let c = cellNew(0);
+    while (cellGet(c) < cols) {
+      let v = fieldGet1F(y, cellGet(r) * cols + cellGet(c));
+      if (v <= 0.0 || v >= 1.0) cellSet(smOk, false) else ();
+      cellSet(rowSum, cellGet(rowSum) + v);
+      cellSet(c, cellGet(c) + 1)
     };
+    if (!approxEq(cellGet(rowSum), 1.0, 1.0e-4)) cellSet(smOk, false) else ();
+    cellSet(r, cellGet(r) + 1)
+  };
+  check(tag + " DL: 2D-Grid + warpReduceMax/Sum Fused Softmax (4x3x32)", cellGet(smOk));
 
-    launchTiled2D(dev, "warp_softmax_2d", bx, by, cols, () -> {
-        let hx = useFieldF(x);
-        let hy = useFieldF(y);
-        let row = blockIdY() * bx + blockId();
-        let off = row * cols + localId();
-        let v = read1F(hx, off);
-        let mx = warpReduceMax(v);
-        let e = kExp(v - mx);
-        let s = warpReduceSum(e);
-        write1F(hy, off, e / s)
-    });
-    sync(dev);
+  // 2. FP16 & BF16 Storage + Fused Residual + RMSNorm (FP32 internal accumulation)
+  let dim = 32;
+  let a16 = field1DF16(dev, dim);
+  let bBf = field1DBF16(dev, dim);
+  let outBf = field1DBF16(dev, dim);
+  let k = cellNew(0);
+  while (cellGet(k) < dim) {
+    let idx = cellGet(k);
+    fieldSet1F16(a16, idx, 1.0 + intToFloat(idx % 5) * 0.25);
+    fieldSet1BF16(bBf, idx, 0.5);
+    cellSet(k, idx + 1)
+  };
 
-    let smOk = cellNew(true);
-    let r = cellNew(0);
-    while (cellGet(r) < bx * by) {
-        let rowSum = cellNew(0.0);
-        let c = cellNew(0);
-        while (cellGet(c) < cols) {
-            let v = fieldGet1F(y, cellGet(r) * cols + cellGet(c));
-            if (v <= 0.0 || v >= 1.0) cellSet(smOk, false) else ();
-            cellSet(rowSum, cellGet(rowSum) + v);
-            cellSet(c, cellGet(c) + 1)
-        };
-        if (!approxEq(cellGet(rowSum), 1.0, 1.0e-4)) cellSet(smOk, false) else ();
-        cellSet(r, cellGet(r) + 1)
-    };
-    check(tag + " DL: 2D-Grid + warpReduceMax/Sum Fused Softmax (4x3x32)", cellGet(smOk));
+  launchTiled(dev, "fused_bf16_rmsnorm", 1, dim, () -> {
+    let ha = useFieldF16(a16);
+    let hb = useFieldBF16(bBf);
+    let ho = useFieldBF16(outBf);
+    let lid = localId();
+    let sum = read1F16(ha, lid) + read1BF16(hb, lid);
+    let ss = warpReduceSum(sum * sum);
+    let invRms = kRsqrt(ss / intToFloat(dim) + 1.0e-5);
+    write1BF16(ho, lid, sum * invRms)
+  });
+  sync(dev);
 
-    // 2. FP16 & BF16 Storage + Fused Residual + RMSNorm (FP32 internal accumulation)
-    let dim = 32;
-    let a16 = field1DF16(dev, dim);
-    let bBf = field1DBF16(dev, dim);
-    let outBf = field1DBF16(dev, dim);
-    let k = cellNew(0);
-    while (cellGet(k) < dim) {
-        let idx = cellGet(k);
-        fieldSet1F16(a16, idx, 1.0 + intToFloat(idx % 5) * 0.25);
-        fieldSet1BF16(bBf, idx, 0.5);
-        cellSet(k, idx + 1)
-    };
-
-    launchTiled(dev, "fused_bf16_rmsnorm", 1, dim, () -> {
-        let ha = useFieldF16(a16);
-        let hb = useFieldBF16(bBf);
-        let ho = useFieldBF16(outBf);
-        let lid = localId();
-        let sum = read1F16(ha, lid) + read1BF16(hb, lid);
-        let ss = warpReduceSum(sum * sum);
-        let invRms = kRsqrt(ss / intToFloat(dim) + 1.0e-5);
-        write1BF16(ho, lid, sum * invRms)
-    });
-    sync(dev);
-
-    // RMS of output should be ~1.0 (within BF16 quantization tolerance ~1e-2)
-    let outSq = cellNew(0.0);
-    let m = cellNew(0);
-    while (cellGet(m) < dim) {
-        let v = fieldGet1BF16(outBf, cellGet(m));
-        cellSet(outSq, cellGet(outSq) + v * v);
-        cellSet(m, cellGet(m) + 1)
-    };
-    let meanSq = cellGet(outSq) / intToFloat(dim);
-    check(tag + " DL: FP16/BF16 Fused Residual+RMSNorm (meanSq=" + floatToStr(meanSq) + ")",
-          approxEq(meanSq, 1.0, 2.0e-2))
+  // RMS of output should be ~1.0 (within BF16 quantization tolerance ~1e-2)
+  let outSq = cellNew(0.0);
+  let m = cellNew(0);
+  while (cellGet(m) < dim) {
+    let v = fieldGet1BF16(outBf, cellGet(m));
+    cellSet(outSq, cellGet(outSq) + v * v);
+    cellSet(m, cellGet(m) + 1)
+  };
+  let meanSq = cellGet(outSq) / intToFloat(dim);
+  check(tag + " DL: FP16/BF16 Fused Residual+RMSNorm (meanSq=" + floatToStr(meanSq) + ")",
+    approxEq(meanSq, 1.0, 2.0e-2))
 }
 
 def testAstraRegressions(dev: Device, tag: String): Void = {
-    // K1: Counted loop AD (both linear sum and nonlinear Horner recurrence)
-    let xL = field1DF(dev, 1);
-    let yL = field1DF(dev, 1);
-    let gxL = field1DF(dev, 1);
-    let gyL = field1DF(dev, 1);
-    fieldSet1F(xL, 0, 3.0);
-    fieldSet1F(gyL, 0, 1.0);
-    let gBufsL: Vec RawBuf = vecNew();
-    vecPush(gBufsL, gxL.buf);
-    vecPush(gBufsL, gyL.buf);
-    let (fwdL, bwdL) = compileWithGrad(dev, "ad_loop_linear", 1, gBufsL, () -> {
-        let hx = useFieldF(xL);
-        let hy = useFieldF(yL);
-        let i = threadId();
-        let x = read1F(hx, i);
-        let acc = varNewF(f32(0.0));
-        forRange(0, 2, (_) -> varAddF(acc, x));
-        write1F(hy, i, varGetF(acc))
-    });
-    dispatch(fwdL);
-    dispatch(bwdL);
-    sync(dev);
-    check(tag + " K1: loop linear AD (y=6, dx=2)",
-          approxEq(fieldGet1F(yL, 0), 6.0, 1.0e-4) && approxEq(fieldGet1F(gxL, 0), 2.0, 1.0e-4));
+  // K1: Counted loop AD (both linear sum and nonlinear Horner recurrence)
+  let xL = field1DF(dev, 1);
+  let yL = field1DF(dev, 1);
+  let gxL = field1DF(dev, 1);
+  let gyL = field1DF(dev, 1);
+  fieldSet1F(xL, 0, 3.0);
+  fieldSet1F(gyL, 0, 1.0);
+  let gBufsL: Vec RawBuf = vecNew();
+  vecPush(gBufsL, gxL.buf);
+  vecPush(gBufsL, gyL.buf);
+  let (fwdL, bwdL) = compileWithGrad(dev, "ad_loop_linear", 1, gBufsL, () -> {
+    let hx = useFieldF(xL);
+    let hy = useFieldF(yL);
+    let i = threadId();
+    let x = read1F(hx, i);
+    let acc = varNewF(f32(0.0));
+    forRange(0, 2, (_) -> varAddF(acc, x));
+    write1F(hy, i, varGetF(acc))
+  });
+  dispatch(fwdL);
+  dispatch(bwdL);
+  sync(dev);
+  check(tag + " K1: loop linear AD (y=6, dx=2)",
+    approxEq(fieldGet1F(yL, 0), 6.0, 1.0e-4) && approxEq(fieldGet1F(gxL, 0), 2.0, 1.0e-4));
 
-    // Nonlinear loop: acc = 1; for 0..3: acc = acc * x + 1 => y = x^3 + x^2 + x + 1, dy/dx = 3x^2 + 2x + 1
-    // At x = 2: y = 15, dy/dx = 17
-    fieldSet1F(xL, 0, 2.0);
-    fieldZeroF(gxL);
-    fieldSet1F(gyL, 0, 1.0);
-    let (fwdNL, bwdNL) = compileWithGrad(dev, "ad_loop_nonlin", 1, gBufsL, () -> {
-        let hx = useFieldF(xL);
-        let hy = useFieldF(yL);
-        let i = threadId();
-        let x = read1F(hx, i);
-        let acc = varNewF(f32(1.0));
-        forRange(0, 3, (_) -> varSetF(acc, varGetF(acc) * x + 1.0));
-        write1F(hy, i, varGetF(acc))
-    });
-    dispatch(fwdNL);
-    dispatch(bwdNL);
-    sync(dev);
-    check(tag + " K1: loop nonlinear AD (y=15, dx=17)",
-          approxEq(fieldGet1F(yL, 0), 15.0, 1.0e-4) && approxEq(fieldGet1F(gxL, 0), 17.0, 1.0e-4));
+  // Nonlinear loop: acc = 1; for 0..3: acc = acc * x + 1 => y = x^3 + x^2 + x + 1, dy/dx = 3x^2 + 2x + 1
+  // At x = 2: y = 15, dy/dx = 17
+  fieldSet1F(xL, 0, 2.0);
+  fieldZeroF(gxL);
+  fieldSet1F(gyL, 0, 1.0);
+  let (fwdNL, bwdNL) = compileWithGrad(dev, "ad_loop_nonlin", 1, gBufsL, () -> {
+    let hx = useFieldF(xL);
+    let hy = useFieldF(yL);
+    let i = threadId();
+    let x = read1F(hx, i);
+    let acc = varNewF(f32(1.0));
+    forRange(0, 3, (_) -> varSetF(acc, varGetF(acc) * x + 1.0));
+    write1F(hy, i, varGetF(acc))
+  });
+  dispatch(fwdNL);
+  dispatch(bwdNL);
+  sync(dev);
+  check(tag + " K1: loop nonlinear AD (y=15, dx=17)",
+    approxEq(fieldGet1F(yL, 0), 15.0, 1.0e-4) && approxEq(fieldGet1F(gxL, 0), 17.0, 1.0e-4));
 
-    // K1: atan2 AD & FP16 AD
-    let ay = field1DF(dev, 1);
-    let ax = field1DF(dev, 1);
-    let ao = field1DF(dev, 1);
-    let gay = field1DF(dev, 1);
-    let gax = field1DF(dev, 1);
-    let gao = field1DF(dev, 1);
-    fieldSet1F(ay, 0, 3.0);
-    fieldSet1F(ax, 0, 4.0);
-    fieldSet1F(gao, 0, 1.0);
-    let gBufsAt: Vec RawBuf = vecNew();
-    vecPush(gBufsAt, gay.buf);
-    vecPush(gBufsAt, gax.buf);
-    vecPush(gBufsAt, gao.buf);
-    let (fwdAt, bwdAt) = compileWithGrad(dev, "ad_atan2", 1, gBufsAt, () -> {
-        let hy = useFieldF(ay);
-        let hx = useFieldF(ax);
-        let ho = useFieldF(ao);
-        let i = threadId();
-        write1F(ho, i, kAtan2(read1F(hy, i), read1F(hx, i)))
-    });
-    dispatch(fwdAt);
-    dispatch(bwdAt);
-    sync(dev);
-    // d(atan2(3,4))/dy = 4/25 = 0.16, d/dx = -3/25 = -0.12
-    check(tag + " K1: atan2 AD (dy=0.16, dx=-0.12)",
-          approxEq(fieldGet1F(gay, 0), 0.16, 1.0e-4) && approxEq(fieldGet1F(gax, 0), -0.12, 1.0e-4));
+  // K1: atan2 AD & FP16 AD
+  let ay = field1DF(dev, 1);
+  let ax = field1DF(dev, 1);
+  let ao = field1DF(dev, 1);
+  let gay = field1DF(dev, 1);
+  let gax = field1DF(dev, 1);
+  let gao = field1DF(dev, 1);
+  fieldSet1F(ay, 0, 3.0);
+  fieldSet1F(ax, 0, 4.0);
+  fieldSet1F(gao, 0, 1.0);
+  let gBufsAt: Vec RawBuf = vecNew();
+  vecPush(gBufsAt, gay.buf);
+  vecPush(gBufsAt, gax.buf);
+  vecPush(gBufsAt, gao.buf);
+  let (fwdAt, bwdAt) = compileWithGrad(dev, "ad_atan2", 1, gBufsAt, () -> {
+    let hy = useFieldF(ay);
+    let hx = useFieldF(ax);
+    let ho = useFieldF(ao);
+    let i = threadId();
+    write1F(ho, i, kAtan2(read1F(hy, i), read1F(hx, i)))
+  });
+  dispatch(fwdAt);
+  dispatch(bwdAt);
+  sync(dev);
+  // d(atan2(3,4))/dy = 4/25 = 0.16, d/dx = -3/25 = -0.12
+  check(tag + " K1: atan2 AD (dy=0.16, dx=-0.12)",
+    approxEq(fieldGet1F(gay, 0), 0.16, 1.0e-4) && approxEq(fieldGet1F(gax, 0), -0.12, 1.0e-4));
 
-    // K1: Unsupported IR (whileLoop) rejected cleanly via tryCompileWithGrad
-    let rejRes = tryCompileWithGrad(dev, "ad_reject_while", 1, gBufsL, () -> {
-        let hx = useFieldF(xL);
-        let hy = useFieldF(yL);
-        let i = threadId();
-        let k = varNewI(i32(0));
-        whileLoop(() -> ltI(varGetI(k), i32(2)), () -> varSetI(k, varGetI(k) + i32(1)));
-        write1F(hy, i, read1F(hx, i))
-    });
-    let rejected = match rejRes { Err(_) -> true, Ok(_) -> false };
-    check(tag + " K1: tryCompileWithGrad rejects whileLoop", rejected);
+  // K1: Unsupported IR (whileLoop) rejected cleanly via tryCompileWithGrad
+  let rejRes = tryCompileWithGrad(dev, "ad_reject_while", 1, gBufsL, () -> {
+    let hx = useFieldF(xL);
+    let hy = useFieldF(yL);
+    let i = threadId();
+    let k = varNewI(i32(0));
+    whileLoop(() -> ltI(varGetI(k), i32(2)), () -> varSetI(k, varGetI(k) + i32(1)));
+    write1F(hy, i, read1F(hx, i))
+  });
+  let rejected = match rejRes { Err(_) -> true, Ok(_) -> false };
+  check(tag + " K1: tryCompileWithGrad rejects whileLoop", rejected);
 
-    // K2: Branch mutating local variable followed by nonlinear op
-    fieldSet1F(xL, 0, 3.0);
-    fieldZeroF(gxL);
-    fieldSet1F(gyL, 0, 1.0);
-    let (fwdIf, bwdIf) = compileWithGrad(dev, "ad_branch_mut", 1, gBufsL, () -> {
-        let hx = useFieldF(xL);
-        let hy = useFieldF(yL);
-        let i = threadId();
-        let x = read1F(hx, i);
-        let z = varNewF(x);
-        ifThen(gtF(x, f32(0.0)), () -> varSetF(z, x * 2.0));
-        let zv = varGetF(z);
-        write1F(hy, i, zv * zv)
-    });
-    dispatch(fwdIf);
-    dispatch(bwdIf);
-    sync(dev);
-    check(tag + " K2: branch local mutation AD (y=36, dx=24)",
-          approxEq(fieldGet1F(yL, 0), 36.0, 1.0e-4) && approxEq(fieldGet1F(gxL, 0), 24.0, 1.0e-4));
+  // K2: Branch mutating local variable followed by nonlinear op
+  fieldSet1F(xL, 0, 3.0);
+  fieldZeroF(gxL);
+  fieldSet1F(gyL, 0, 1.0);
+  let (fwdIf, bwdIf) = compileWithGrad(dev, "ad_branch_mut", 1, gBufsL, () -> {
+    let hx = useFieldF(xL);
+    let hy = useFieldF(yL);
+    let i = threadId();
+    let x = read1F(hx, i);
+    let z = varNewF(x);
+    ifThen(gtF(x, f32(0.0)), () -> varSetF(z, x * 2.0));
+    let zv = varGetF(z);
+    write1F(hy, i, zv * zv)
+  });
+  dispatch(fwdIf);
+  dispatch(bwdIf);
+  sync(dev);
+  check(tag + " K2: branch local mutation AD (y=36, dx=24)",
+    approxEq(fieldGet1F(yL, 0), 36.0, 1.0e-4) && approxEq(fieldGet1F(gxL, 0), 24.0, 1.0e-4));
 
-    // K3: Overwritten buffer store does not leak final output gradient to dead store
-    fieldSet1F(xL, 0, 3.0);
-    fieldZeroF(gxL);
-    fieldSet1F(gyL, 0, 1.0);
-    let (fwdOv, bwdOv) = compileWithGrad(dev, "ad_overwrite", 1, gBufsL, () -> {
-        let hx = useFieldF(xL);
-        let hy = useFieldF(yL);
-        let i = threadId();
-        let x = read1F(hx, i);
-        write1F(hy, i, x);
-        write1F(hy, i, x * x)
-    });
-    dispatch(fwdOv);
-    dispatch(bwdOv);
-    sync(dev);
-    check(tag + " K3: overwritten store AD (y=9, dx=6)",
-          approxEq(fieldGet1F(yL, 0), 9.0, 1.0e-4) && approxEq(fieldGet1F(gxL, 0), 6.0, 1.0e-4));
+  // K3: Overwritten buffer store does not leak final output gradient to dead store
+  fieldSet1F(xL, 0, 3.0);
+  fieldZeroF(gxL);
+  fieldSet1F(gyL, 0, 1.0);
+  let (fwdOv, bwdOv) = compileWithGrad(dev, "ad_overwrite", 1, gBufsL, () -> {
+    let hx = useFieldF(xL);
+    let hy = useFieldF(yL);
+    let i = threadId();
+    let x = read1F(hx, i);
+    write1F(hy, i, x);
+    write1F(hy, i, x * x)
+  });
+  dispatch(fwdOv);
+  dispatch(bwdOv);
+  sync(dev);
+  check(tag + " K3: overwritten store AD (y=9, dx=6)",
+    approxEq(fieldGet1F(yL, 0), 9.0, 1.0e-4) && approxEq(fieldGet1F(gxL, 0), 6.0, 1.0e-4));
 
-    // K4: Uniform `if` containing `barrier()` across lanes
-    let outBar = field1DF(dev, 4);
-    launchTiled(dev, "if_barrier_test", 1, 4, () -> {
-        let ho = useFieldF(outBar);
-        let sh = sharedNewF(4);
-        let lid = localId();
-        sharedWriteF(sh, lid, f32(0.0));
-        barrier();
-        ifThen(gtF(f32(1.0), f32(0.0)), () -> {
-            sharedWriteF(sh, lid, i2f(lid + i32(1)));
-            barrier();
-            let nxt = modI(lid + i32(1), i32(4));
-            write1F(ho, lid, sharedReadF(sh, nxt))
-        })
-    });
-    sync(dev);
-    check(tag + " K4: uniform if-block barrier (lane0 reads 2.0)",
-          approxEq(fieldGet1F(outBar, 0), 2.0, 1.0e-5) && approxEq(fieldGet1F(outBar, 3), 1.0, 1.0e-5));
+  // K4: Uniform `if` containing `barrier()` across lanes
+  let outBar = field1DF(dev, 4);
+  launchTiled(dev, "if_barrier_test", 1, 4, () -> {
+    let ho = useFieldF(outBar);
+    let sh = sharedNewF(4);
+    let lid = localId();
+    sharedWriteF(sh, lid, f32(0.0));
+    barrier();
+    ifThen(gtF(f32(1.0), f32(0.0)), () -> {
+      sharedWriteF(sh, lid, i2f(lid + i32(1)));
+      barrier();
+      let nxt = modI(lid + i32(1), i32(4));
+      write1F(ho, lid, sharedReadF(sh, nxt))
+    })
+  });
+  sync(dev);
+  check(tag + " K4: uniform if-block barrier (lane0 reads 2.0)",
+    approxEq(fieldGet1F(outBar, 0), 2.0, 1.0e-5) && approxEq(fieldGet1F(outBar, 3), 1.0, 1.0e-5));
 
-    // K6: Exact IEEE-754 FP16 rounding (1.9999 -> 2.0) and subnormals across host & kernel
-    let f16In = field1DF(dev, 2);
-    let f16Buf = field1DF16(dev, 2);
-    let f16Out = field1DF(dev, 2);
-    fieldSet1F(f16In, 0, 1.9999);
-    fieldSet1F(f16In, 1, 1.0e-5);
-    launchElements(dev, "f16_roundtrip_test", 2, () -> {
-        let hi = useFieldF(f16In);
-        let hm = useFieldF16(f16Buf);
-        let ho = useFieldF(f16Out);
-        let i = threadId();
-        write1F16(hm, i, read1F(hi, i));
-        write1F(ho, i, read1F16(hm, i))
-    });
-    sync(dev);
-    let h1999 = f16BitsToFloat(floatToF16Bits(1.9999));
-    let hSub = f16BitsToFloat(floatToF16Bits(1.0e-5));
-    check(tag + " K6: IEEE-754 FP16 rounding (1.9999->2.0, subnormal preserved)",
-          approxEq(h1999, 2.0, 1.0e-6) && approxEq(fieldGet1F(f16Out, 0), 2.0, 1.0e-6) &&
-          hSub > 9.0e-6 && fieldGet1F(f16Out, 1) > 9.0e-6);
+  // K6: Exact IEEE-754 FP16 rounding (1.9999 -> 2.0) and subnormals across host & kernel
+  let f16In = field1DF(dev, 2);
+  let f16Buf = field1DF16(dev, 2);
+  let f16Out = field1DF(dev, 2);
+  fieldSet1F(f16In, 0, 1.9999);
+  fieldSet1F(f16In, 1, 1.0e-5);
+  launchElements(dev, "f16_roundtrip_test", 2, () -> {
+    let hi = useFieldF(f16In);
+    let hm = useFieldF16(f16Buf);
+    let ho = useFieldF(f16Out);
+    let i = threadId();
+    write1F16(hm, i, read1F(hi, i));
+    write1F(ho, i, read1F16(hm, i))
+  });
+  sync(dev);
+  let h1999 = f16BitsToFloat(floatToF16Bits(1.9999));
+  let hSub = f16BitsToFloat(floatToF16Bits(1.0e-5));
+  check(tag + " K6: IEEE-754 FP16 rounding (1.9999->2.0, subnormal preserved)",
+    approxEq(h1999, 2.0, 1.0e-6) && approxEq(fieldGet1F(f16Out, 0), 2.0, 1.0e-6) &&
+    hSub > 9.0e-6 && fieldGet1F(f16Out, 1) > 9.0e-6);
 
-    // K7: Non-power-of-2 rectangular Morton 2D (2x3) capacity covers (0,2) and (1,2)
-    let mRect: StructField Vec2 = structField2D(dev, Morton, 2, 3, 2);
-    sfSet2(mRect, 0, 2, 0, 42.0);
-    sfSet2(mRect, 1, 2, 1, 99.0);
-    check(tag + " K7: Morton 2x3 rectangular capacity in-bounds",
-          approxEq(sfGet2(mRect, 0, 2, 0), 42.0, 1.0e-6) && approxEq(sfGet2(mRect, 1, 2, 1), 99.0, 1.0e-6));
+  // K7: Non-power-of-2 rectangular Morton 2D (2x3) capacity covers (0,2) and (1,2)
+  let mRect: StructField Vec2 = structField2D(dev, Morton, 2, 3, 2);
+  sfSet2(mRect, 0, 2, 0, 42.0);
+  sfSet2(mRect, 1, 2, 1, 99.0);
+  check(tag + " K7: Morton 2x3 rectangular capacity in-bounds",
+    approxEq(sfGet2(mRect, 0, 2, 0), 42.0, 1.0e-6) && approxEq(sfGet2(mRect, 1, 2, 1), 99.0, 1.0e-6));
 
-    // K9: Sparse atomicAdd emits atomicOr for mask activation in CUDA codegen
-    let spTmp: SparseField2D Vec2 = sparseField2D(Cpu, 2, 2, 4, 2);
-    let cuSpSrc = traceToCudaSource("sparse_atomic_check", LaunchBlocks(4), () -> {
-        let hs = useSparse2D(spTmp);
-        sparseAtomicAdd2(hs, localId(), i32(0), vec2(f32(1.0), f32(2.0)))
-    });
-    check(tag + " K9: sparseAtomicAdd2 emits atomicOr for block mask", strContains(cuSpSrc, "atomicOr("))
+  // K9: Sparse atomicAdd emits atomicOr for mask activation in CUDA codegen
+  let spTmp: SparseField2D Vec2 = sparseField2D(Cpu, 2, 2, 4, 2);
+  let cuSpSrc = traceToCudaSource("sparse_atomic_check", LaunchBlocks(4), () -> {
+    let hs = useSparse2D(spTmp);
+    sparseAtomicAdd2(hs, localId(), i32(0), vec2(f32(1.0), f32(2.0)))
+  });
+  check(tag + " K9: sparseAtomicAdd2 emits atomicOr for block mask", strContains(cuSpSrc, "atomicOr("))
 }
 
 def testErgonomicEdsl(dev: Device, tag: String): Void = {
-    let n = 32;
-    let a = field1DF(dev, n);
-    let idxBuf = field1DI(dev, n);
-    let out = field1DF(dev, n);
-    let i = cellNew(0);
-    while (cellGet(i) < n) {
-        let k = cellGet(i);
-        fieldSet1F(a, k, intToFloat(k) * 0.5);
-        cellSet(i, k + 1)
-    };
+  let n = 32;
+  let a = field1DF(dev, n);
+  let idxBuf = field1DI(dev, n);
+  let out = field1DF(dev, n);
+  let i = cellNew(0);
+  while (cellGet(i) < n) {
+    let k = cellGet(i);
+    fieldSet1F(a, k, intToFloat(k) * 0.5);
+    cellSet(i, k + 1)
+  };
 
-    launchElements(dev, "ergonomic_edsl", n, () -> {
-        let ha = useFieldF(a);
-        let hi = useFieldI(idxBuf);
-        let ho = useFieldF(out);
-        let tid = threadId();
-        let lane = tid % i32(8);
-        let mask = tid & i32(3);
-        let acc = kVar(0.0);
-        let cnt = kVar(0);
-        whileLoop(
-            () -> andB(val(cnt) <~ 4, val(acc) <~ 100.0),
-            () -> {
-                acc :+ (ha @@ tid) + i2f(mask);
-                cnt :+ i32(1)
-            }
-        );
-        ifThen(lane >=~ 4, () -> acc := val(acc) * 0.5);
-        kWrite(hi, tid, lane | mask);
-        kWrite(ho, tid, val(acc))
-    });
-    sync(dev);
+  launchElements(dev, "ergonomic_edsl", n, () -> {
+    let ha = useFieldF(a);
+    let hi = useFieldI(idxBuf);
+    let ho = useFieldF(out);
+    let tid = threadId();
+    let lane = tid % i32(8);
+    let mask = tid & i32(3);
+    let acc = kVar(0.0);
+    let cnt = kVar(0);
+    whileLoop(
+      () -> andB(val(cnt) <~ 4, val(acc) <~ 100.0),
+      () -> {
+        acc :+ (ha @@ tid) + i2f(mask);
+        cnt :+ i32(1)
+      }
+    );
+    ifThen(lane >=~ 4, () -> acc := val(acc) * 0.5);
+    kWrite(hi, tid, lane | mask);
+    kWrite(ho, tid, val(acc))
+  });
+  sync(dev);
 
-    let ok = cellNew(true);
-    let j = cellNew(0);
-    while (cellGet(j) < n) {
-        let k = cellGet(j);
-        let lane = k % 8;
-        let mask = k & 3;
-        let base = 4.0 * (intToFloat(k) * 0.5 + intToFloat(mask));
-        let expected = if (lane >= 4) base * 0.5 else base;
-        if (!approxEq(fieldGet1F(out, k), expected, 1.0e-4)) cellSet(ok, false) else ();
-        if (fieldGet1I(idxBuf, k) != (lane | mask)) cellSet(ok, false) else ();
-        cellSet(j, k + 1)
-    };
-    check(tag + " Ergonomic eDSL (<~, >=~, %, &, |, kVar, val, :=, :+, @, kWrite)", cellGet(ok))
+  let ok = cellNew(true);
+  let j = cellNew(0);
+  while (cellGet(j) < n) {
+    let k = cellGet(j);
+    let lane = k % 8;
+    let mask = k & 3;
+    let base = 4.0 * (intToFloat(k) * 0.5 + intToFloat(mask));
+    let expected = if (lane >= 4) base * 0.5 else base;
+    if (!approxEq(fieldGet1F(out, k), expected, 1.0e-4)) cellSet(ok, false) else ();
+    if (fieldGet1I(idxBuf, k) != (lane | mask)) cellSet(ok, false) else ();
+    cellSet(j, k + 1)
+  };
+  check(tag + " Ergonomic eDSL (<~, >=~, %, &, |, kVar, val, :=, :+, @, kWrite)", cellGet(ok))
 }
 
 def testTileMmaAndSoftmax(dev: Device, tag: String): Void = {
-    // 1. Dynamic non-aligned GEMM (M=19, N=21, K=25) via static Tile T16 T16 TF32 + masked load/store + K-loop
-    let mLen = 19;
-    let nLen = 21;
-    let kLen = 25;
-    let a = field1DF(dev, mLen * kLen);
-    let b = field1DF(dev, kLen * nLen);
-    let c = field1DF(dev, mLen * nLen);
-    let r = cellNew(0);
-    while (cellGet(r) < mLen) {
-        let rr = cellGet(r);
-        let k = cellNew(0);
-        while (cellGet(k) < kLen) {
-            let kk = cellGet(k);
-            fieldSet1F(a, rr * kLen + kk, intToFloat(((rr * 3 + kk) % 7) - 3) * 0.25);
-            cellSet(k, kk + 1)
-        };
-        cellSet(r, rr + 1)
+  // 1. Dynamic non-aligned GEMM (M=19, N=21, K=25) via static Tile T16 T16 TF32 + masked load/store + K-loop
+  let mLen = 19;
+  let nLen = 21;
+  let kLen = 25;
+  let a = field1DF(dev, mLen * kLen);
+  let b = field1DF(dev, kLen * nLen);
+  let c = field1DF(dev, mLen * nLen);
+  let r = cellNew(0);
+  while (cellGet(r) < mLen) {
+    let rr = cellGet(r);
+    let k = cellNew(0);
+    while (cellGet(k) < kLen) {
+      let kk = cellGet(k);
+      fieldSet1F(a, rr * kLen + kk, intToFloat(((rr * 3 + kk) % 7) - 3) * 0.25);
+      cellSet(k, kk + 1)
     };
-    let k2 = cellNew(0);
-    while (cellGet(k2) < kLen) {
-        let kk = cellGet(k2);
-        let col = cellNew(0);
-        while (cellGet(col) < nLen) {
-            let cc = cellGet(col);
-            fieldSet1F(b, kk * nLen + cc, intToFloat(((kk + cc * 5) % 9) - 4) * 0.2);
-            cellSet(col, cc + 1)
-        };
-        cellSet(k2, kk + 1)
+    cellSet(r, rr + 1)
+  };
+  let k2 = cellNew(0);
+  while (cellGet(k2) < kLen) {
+    let kk = cellGet(k2);
+    let col = cellNew(0);
+    while (cellGet(col) < nLen) {
+      let cc = cellGet(col);
+      fieldSet1F(b, kk * nLen + cc, intToFloat(((kk + cc * 5) % 9) - 4) * 0.2);
+      cellSet(col, cc + 1)
     };
+    cellSet(k2, kk + 1)
+  };
 
-    let gx = (mLen + 15) / 16;
-    let gy = (nLen + 15) / 16;
-    launchTiled2D(dev, "tile_gemm_masked", gx, gy, 32, () -> {
-        let ha = useFieldF(a);
-        let hb = useFieldF(b);
-        let hc = useFieldF(c);
-        let rowOff = blockId() * 16;
-        let colOff = blockIdY() * 16;
-        let vm = paramI32(mLen);
-        let vn = paramI32(nLen);
-        let vk = paramI32(kLen);
-        let acc = tileZero();
-        forRangeStep(i32(0), vk, i32(16), (kOff) -> {
-            let ta: Tile T16 T16 TF32 = loadTileMasked(ha, rowOff, kOff, vk, vm, vk, f32(0.0));
-            let tb: Tile T16 T16 TF32 = loadTileMasked(hb, kOff, colOff, vn, vk, vn, f32(0.0));
-            tileSet(acc, mma(ta, tb, acc))
-        });
-        storeTileMasked(hc, rowOff, colOff, vn, vm, vn, acc)
+  let gx = (mLen + 15) / 16;
+  let gy = (nLen + 15) / 16;
+  launchTiled2D(dev, "tile_gemm_masked", gx, gy, 32, () -> {
+    let ha = useFieldF(a);
+    let hb = useFieldF(b);
+    let hc = useFieldF(c);
+    let rowOff = blockId() * 16;
+    let colOff = blockIdY() * 16;
+    let vm = paramI32(mLen);
+    let vn = paramI32(nLen);
+    let vk = paramI32(kLen);
+    let acc = tileZero();
+    forRangeStep(i32(0), vk, i32(16), (kOff) -> {
+      let ta: Tile T16 T16 TF32 = loadTileMasked(ha, rowOff, kOff, vk, vm, vk, f32(0.0));
+      let tb: Tile T16 T16 TF32 = loadTileMasked(hb, kOff, colOff, vn, vk, vn, f32(0.0));
+      tileSet(acc, mma(ta, tb, acc))
     });
-    sync(dev);
+    storeTileMasked(hc, rowOff, colOff, vn, vm, vn, acc)
+  });
+  sync(dev);
 
-    let gemmOk = cellNew(true);
-    let ri = cellNew(0);
-    while (cellGet(ri) < mLen) {
-        let rr = cellGet(ri);
-        let ci = cellNew(0);
-        while (cellGet(ci) < nLen) {
-            let cc = cellGet(ci);
-            let expected = cellNew(0.0);
-            let ki = cellNew(0);
-            while (cellGet(ki) < kLen) {
-                let kk = cellGet(ki);
-                cellSet(expected, cellGet(expected) + fieldGet1F(a, rr * kLen + kk) * fieldGet1F(b, kk * nLen + cc));
-                cellSet(ki, kk + 1)
-            };
-            if (!approxEq(fieldGet1F(c, rr * nLen + cc), cellGet(expected), 1.0e-3)) cellSet(gemmOk, false) else ();
-            cellSet(ci, cc + 1)
-        };
-        cellSet(ri, rr + 1)
+  let gemmOk = cellNew(true);
+  let ri = cellNew(0);
+  while (cellGet(ri) < mLen) {
+    let rr = cellGet(ri);
+    let ci = cellNew(0);
+    while (cellGet(ci) < nLen) {
+      let cc = cellGet(ci);
+      let expected = cellNew(0.0);
+      let ki = cellNew(0);
+      while (cellGet(ki) < kLen) {
+        let kk = cellGet(ki);
+        cellSet(expected, cellGet(expected) + fieldGet1F(a, rr * kLen + kk) * fieldGet1F(b, kk * nLen + cc));
+        cellSet(ki, kk + 1)
+      };
+      if (!approxEq(fieldGet1F(c, rr * nLen + cc), cellGet(expected), 1.0e-3)) cellSet(gemmOk, false) else ();
+      cellSet(ci, cc + 1)
     };
-    check(tag + " Tile GEMM dynamic non-aligned (19x21x25) via Tile T16 T16 TF32", cellGet(gemmOk));
+    cellSet(ri, rr + 1)
+  };
+  check(tag + " Tile GEMM dynamic non-aligned (19x21x25) via Tile T16 T16 TF32", cellGet(gemmOk));
 
-    // 2. Tile Fused Row-Softmax (rowMax + subRow + tileExp + rowSum + divRow)
-    let smIn = field1DF(dev, 16 * 16);
-    let smOut = field1DF(dev, 16 * 16);
-    let si = cellNew(0);
-    while (cellGet(si) < 256) {
-        let idx = cellGet(si);
-        fieldSet1F(smIn, idx, intToFloat((idx % 11) - 5) * 0.3);
-        cellSet(si, idx + 1)
+  // 2. Tile Fused Row-Softmax (rowMax + subRow + tileExp + rowSum + divRow)
+  let smIn = field1DF(dev, 16 * 16);
+  let smOut = field1DF(dev, 16 * 16);
+  let si = cellNew(0);
+  while (cellGet(si) < 256) {
+    let idx = cellGet(si);
+    fieldSet1F(smIn, idx, intToFloat((idx % 11) - 5) * 0.3);
+    cellSet(si, idx + 1)
+  };
+  launchTiled(dev, "tile_softmax_16x16", 1, 32, () -> {
+    let hi = useFieldF(smIn);
+    let ho = useFieldF(smOut);
+    let t: Tile T16 T16 TF32 = loadTile(hi, i32(0), i32(0), i32(16));
+    let mx = rowMax(t);
+    let ex = tileExp(subRow(t, mx));
+    let sm = rowSum(ex);
+    let probs = divRow(ex, sm);
+    storeTile(ho, i32(0), i32(0), i32(16), probs)
+  });
+  sync(dev);
+
+  let smOk = cellNew(true);
+  let sr = cellNew(0);
+  while (cellGet(sr) < 16) {
+    let rowSumV = cellNew(0.0);
+    let sc2 = cellNew(0);
+    while (cellGet(sc2) < 16) {
+      let v = fieldGet1F(smOut, cellGet(sr) * 16 + cellGet(sc2));
+      if (v <= 0.0 || v >= 1.0) cellSet(smOk, false) else ();
+      cellSet(rowSumV, cellGet(rowSumV) + v);
+      cellSet(sc2, cellGet(sc2) + 1)
     };
-    launchTiled(dev, "tile_softmax_16x16", 1, 32, () -> {
-        let hi = useFieldF(smIn);
-        let ho = useFieldF(smOut);
-        let t: Tile T16 T16 TF32 = loadTile(hi, i32(0), i32(0), i32(16));
-        let mx = rowMax(t);
-        let ex = tileExp(subRow(t, mx));
-        let sm = rowSum(ex);
-        let probs = divRow(ex, sm);
-        storeTile(ho, i32(0), i32(0), i32(16), probs)
-    });
-    sync(dev);
+    if (!approxEq(cellGet(rowSumV), 1.0, 1.0e-4)) cellSet(smOk, false) else ();
+    cellSet(sr, cellGet(sr) + 1)
+  };
+  check(tag + " Tile Fused Row-Softmax (16x16)", cellGet(smOk));
 
-    let smOk = cellNew(true);
-    let sr = cellNew(0);
-    while (cellGet(sr) < 16) {
-        let rowSumV = cellNew(0.0);
-        let sc2 = cellNew(0);
-        while (cellGet(sc2) < 16) {
-            let v = fieldGet1F(smOut, cellGet(sr) * 16 + cellGet(sc2));
-            if (v <= 0.0 || v >= 1.0) cellSet(smOk, false) else ();
-            cellSet(rowSumV, cellGet(rowSumV) + v);
-            cellSet(sc2, cellGet(sc2) + 1)
-        };
-        if (!approxEq(cellGet(rowSumV), 1.0, 1.0e-4)) cellSet(smOk, false) else ();
-        cellSet(sr, cellGet(sr) + 1)
-    };
-    check(tag + " Tile Fused Row-Softmax (16x16)", cellGet(smOk));
-
-    // 3. CUDA wmma codegen check for Tile T16 T16 TF16
-    let cuWmmaSrc = traceToCudaSource("tile_wmma_f16", LaunchBlocks(32), () -> {
-        let a16 = field1DF16(Cpu, 256);
-        let b16 = field1DF16(Cpu, 256);
-        let c32 = field1DF(Cpu, 256);
-        let ha = useFieldF16(a16);
-        let hb = useFieldF16(b16);
-        let hc = useFieldF(c32);
-        let ta: Tile T16 T16 TF16 = loadTile(ha, i32(0), i32(0), i32(16));
-        let tb: Tile T16 T16 TF16 = loadTile(hb, i32(0), i32(0), i32(16));
-        let acc: Tile T16 T16 TF32 = tileZero();
-        let out = mma(ta, tb, acc);
-        storeTile(hc, i32(0), i32(0), i32(16), out)
-    });
-    check(tag + " CUDA wmma codegen (<mma.h> + mma_sync)",
-          strContains(cuWmmaSrc, "#include <mma.h>") && strContains(cuWmmaSrc, "nvcuda::wmma::mma_sync"))
+  // 3. CUDA wmma codegen check for Tile T16 T16 TF16
+  let cuWmmaSrc = traceToCudaSource("tile_wmma_f16", LaunchBlocks(32), () -> {
+    let a16 = field1DF16(Cpu, 256);
+    let b16 = field1DF16(Cpu, 256);
+    let c32 = field1DF(Cpu, 256);
+    let ha = useFieldF16(a16);
+    let hb = useFieldF16(b16);
+    let hc = useFieldF(c32);
+    let ta: Tile T16 T16 TF16 = loadTile(ha, i32(0), i32(0), i32(16));
+    let tb: Tile T16 T16 TF16 = loadTile(hb, i32(0), i32(0), i32(16));
+    let acc: Tile T16 T16 TF32 = tileZero();
+    let out = mma(ta, tb, acc);
+    storeTile(hc, i32(0), i32(0), i32(16), out)
+  });
+  check(tag + " CUDA wmma codegen (<mma.h> + mma_sync)",
+    strContains(cuWmmaSrc, "#include <mma.h>") && strContains(cuWmmaSrc, "nvcuda::wmma::mma_sync"))
 }
 
 data ClothVert {
-    pos: Vec3,
-    vel: Vec3,
+  pos: Vec3,
+  vel: Vec3,
 } : FieldElem
 
 def testLinalg3D(dev: Device, tag: String): Void = {
-    let n = 8;
-    let verts: StructField ClothVert = structField1D(dev, SoA, n, 6);
-    let outDot = field1DF(dev, n);
-    let i = cell 0;
-    while (@i < n) {
-        let k = @i;
-        sfSet1(verts, k, 0, 1.0);
-        sfSet1(verts, k, 1, 0.0);
-        sfSet1(verts, k, 2, 0.0);
-        sfSet1(verts, k, 3, 0.0);
-        sfSet1(verts, k, 4, 2.0);
-        sfSet1(verts, k, 5, 0.0);
-        i <- k + 1
-    };
-    launchElements(dev, "linalg3d_cloth", n, () -> {
-        let hv = useStruct(verts);
-        let ho = useFieldF(outDot);
-        let tid = threadId();
-        let v = read1(hv, tid);
-        let c = cross3(v.pos, v.vel); // (0, 0, 2)
-        let nrm = normalize3(c);      // (0, 0, 1)
-        let d = dot3(nrm, vec3(f32(0.0), f32(0.0), f32(3.0))); // 3.0
-        let m = mat3(
-            f32(2.0), f32(0.0), f32(0.0),
-            f32(0.0), f32(3.0), f32(0.0),
-            f32(0.0), f32(0.0), f32(4.0)
-        );
-        write1(hv, tid, ClothVert { pos: v.pos + c, vel: nrm });
-        write1F(ho, tid, d + mat3Det(m)) // 3.0 + 24.0 = 27.0
-    });
-    sync(dev);
-    let ok = approxEq(sfGet1(verts, 0, 2), 2.0, 1.0e-4)
-        && approxEq(sfGet1(verts, 0, 5), 1.0, 1.0e-4)
-        && approxEq(fieldGet1F(outDot, 0), 27.0, 1.0e-4);
-    check(tag + " 3D Linalg (Vec3/cross3/normalize3/Mat3/FieldElem)", ok)
+  let n = 8;
+  let verts: StructField ClothVert = structField1D(dev, SoA, n, 6);
+  let outDot = field1DF(dev, n);
+  let i = cell 0;
+  while (@i < n) {
+    let k = @i;
+    sfSet1(verts, k, 0, 1.0);
+    sfSet1(verts, k, 1, 0.0);
+    sfSet1(verts, k, 2, 0.0);
+    sfSet1(verts, k, 3, 0.0);
+    sfSet1(verts, k, 4, 2.0);
+    sfSet1(verts, k, 5, 0.0);
+    i <- k + 1
+  };
+  launchElements(dev, "linalg3d_cloth", n, () -> {
+    let hv = useStruct(verts);
+    let ho = useFieldF(outDot);
+    let tid = threadId();
+    let v = read1(hv, tid);
+    let c = cross3(v.pos, v.vel); // (0, 0, 2)
+    let nrm = normalize3(c); // (0, 0, 1)
+    let d = dot3(nrm, vec3(f32(0.0), f32(0.0), f32(3.0))); // 3.0
+    let m = mat3(
+      f32(2.0), f32(0.0), f32(0.0),
+      f32(0.0), f32(3.0), f32(0.0),
+      f32(0.0), f32(0.0), f32(4.0)
+    );
+    write1(hv, tid, ClothVert { pos: v.pos + c, vel: nrm });
+    write1F(ho, tid, d + mat3Det(m)) // 3.0 + 24.0 = 27.0
+  });
+  sync(dev);
+  let ok = approxEq(sfGet1(verts, 0, 2), 2.0, 1.0e-4)
+    && approxEq(sfGet1(verts, 0, 5), 1.0, 1.0e-4)
+    && approxEq(fieldGet1F(outDot, 0), 27.0, 1.0e-4);
+  check(tag + " 3D Linalg (Vec3/cross3/normalize3/Mat3/FieldElem)", ok)
 }
 
 def testWgslAndWebGpu(): Void = {
-    let bPos = wgBufFromExternal(10i32, 64);
-    let bOut = wgBufFromExternal(11i32, 64);
-    let bCnt = wgBufFromExternal(12i32, 16);
+  let bPos = wgBufFromExternal(10i32, 64);
+  let bOut = wgBufFromExternal(11i32, 64);
+  let bCnt = wgBufFromExternal(12i32, 16);
 
-    // 1. Element-wise WGSL compute kernel with Vec3 + select + float/int atomics
-    let kElem = compileWgslElements("wg_cloth_step", 64, () -> {
-        let hp = useWgBufF(bPos);
-        let ho = useWgBufF(bOut);
-        let hc = useWgBufI(bCnt);
-        let tid = threadId();
-        let x = hp @@ tid;
-        let clamped = selectF(x >~ 0.5, x * 2.0, x + 1.0);
-        wgAtomicAddF(ho, tid % i32(16), clamped);
-        wgAtomicAddI(hc, i32(0), i32(1))
-    });
-    let wgslOk = strContains(kElem.wgsl, "@compute @workgroup_size(64, 1, 1)")
-        && strContains(kElem.wgsl, "var<uniform> dims: vec4<u32>;")
-        && strContains(kElem.wgsl, "var<storage, read> sc: array<u32>;")
-        && strContains(kElem.wgsl, "array<atomic<u32>>")
-        && strContains(kElem.wgsl, "atomicCompareExchangeWeak(")
-        && strContains(kElem.wgsl, "array<atomic<i32>>")
-        && strContains(kElem.wgsl, "atomicAdd(")
-        && strContains(kElem.wgsl, "select(");
-    check("WGSL codegen (element-wise, uniform sc, select, f32 CAS atomic, i32 atomic)", wgslOk);
+  // 1. Element-wise WGSL compute kernel with Vec3 + select + float/int atomics
+  let kElem = compileWgslElements("wg_cloth_step", 64, () -> {
+    let hp = useWgBufF(bPos);
+    let ho = useWgBufF(bOut);
+    let hc = useWgBufI(bCnt);
+    let tid = threadId();
+    let x = hp @@ tid;
+    let clamped = selectF(x >~ 0.5, x * 2.0, x + 1.0);
+    wgAtomicAddF(ho, tid % i32(16), clamped);
+    wgAtomicAddI(hc, i32(0), i32(1))
+  });
+  let wgslOk = strContains(kElem.wgsl, "@compute @workgroup_size(64, 1, 1)")
+    && strContains(kElem.wgsl, "var<uniform> dims: vec4<u32>;")
+    && strContains(kElem.wgsl, "var<storage, read> sc: array<u32>;")
+    && strContains(kElem.wgsl, "array<atomic<u32>>")
+    && strContains(kElem.wgsl, "atomicCompareExchangeWeak(")
+    && strContains(kElem.wgsl, "array<atomic<i32>>")
+    && strContains(kElem.wgsl, "atomicAdd(")
+    && strContains(kElem.wgsl, "select(");
+  check("WGSL codegen (element-wise, uniform sc, select, f32 CAS atomic, i32 atomic)", wgslOk);
 
-    // 2. Tiled shared memory + workgroupBarrier + warpReduceMax/Sum
-    let kTiled = compileWgslTiled("wg_softmax", 4, 32, () -> {
-        let hp = useWgBufF(bPos);
-        let ho = useWgBufF(bOut);
-        let sh = sharedNewF(32);
-        let lid = localId();
-        sharedWriteF(sh, lid, hp @@ lid);
-        barrier();
-        let mx = warpReduceMax(sharedReadF(sh, lid));
-        let ex = kExp(sharedReadF(sh, lid) - mx);
-        let sm = warpReduceSum(ex);
-        kWrite(ho, lid, ex / sm)
-    });
-    let tiledOk = strContains(kTiled.wgsl, "@compute @workgroup_size(32, 1, 1)")
-        && strContains(kTiled.wgsl, "var<workgroup> sh0: array<f32, 32>;")
-        && strContains(kTiled.wgsl, "var<workgroup> sdr_warp_tmp: array<f32, 32>;")
-        && strContains(kTiled.wgsl, "workgroupBarrier();");
-    check("WGSL codegen (workgroup sharedMem, workgroupBarrier, warpReduce)", tiledOk);
+  // 2. Tiled shared memory + workgroupBarrier + warpReduceMax/Sum
+  let kTiled = compileWgslTiled("wg_softmax", 4, 32, () -> {
+    let hp = useWgBufF(bPos);
+    let ho = useWgBufF(bOut);
+    let sh = sharedNewF(32);
+    let lid = localId();
+    sharedWriteF(sh, lid, hp @@ lid);
+    barrier();
+    let mx = warpReduceMax(sharedReadF(sh, lid));
+    let ex = kExp(sharedReadF(sh, lid) - mx);
+    let sm = warpReduceSum(ex);
+    kWrite(ho, lid, ex / sm)
+  });
+  let tiledOk = strContains(kTiled.wgsl, "@compute @workgroup_size(32, 1, 1)")
+    && strContains(kTiled.wgsl, "var<workgroup> sh0: array<f32, 32>;")
+    && strContains(kTiled.wgsl, "var<workgroup> sdr_warp_tmp: array<f32, 32>;")
+    && strContains(kTiled.wgsl, "workgroupBarrier();");
+  check("WGSL codegen (workgroup sharedMem, workgroupBarrier, warpReduce)", tiledOk);
 
-    // 3. Reverse-mode AD compiled directly to WGSL forward + backward pair
-    let grads: Vec WgBuf = vecNew();
-    vecPush(grads, wgBufFromExternal(20i32, 64));
-    vecPush(grads, wgBufFromExternal(21i32, 64));
-    let adOk = match tryCompileWgslWithGrad("wg_ad_sq", 64, grads, () -> {
-        let hp = useWgBufF(bPos);
-        let ho = useWgBufF(bOut);
-        let tid = threadId();
-        let x = hp @@ tid;
-        kWrite(ho, tid, x * x + kSin(x))
-    }) {
-        Ok((fk, bk)) -> strContains(fk.wgsl, "sin(")
-            && strContains(bk.wgsl, "cos(")
-            && strContains(bk.wgsl, "atomicCompareExchangeWeak("),
-        Err(_) -> false,
-    };
-    check("WGSL reverse-mode AD (tryCompileWgslWithGrad fwd + bwd WGSL)", adOk);
+  // 3. Reverse-mode AD compiled directly to WGSL forward + backward pair
+  let grads: Vec WgBuf = vecNew();
+  vecPush(grads, wgBufFromExternal(20i32, 64));
+  vecPush(grads, wgBufFromExternal(21i32, 64));
+  let adOk = match tryCompileWgslWithGrad("wg_ad_sq", 64, grads, () -> {
+    let hp = useWgBufF(bPos);
+    let ho = useWgBufF(bOut);
+    let tid = threadId();
+    let x = hp @@ tid;
+    kWrite(ho, tid, x * x + kSin(x))
+  }) {
+    Ok((fk, bk)) -> strContains(fk.wgsl, "sin(")
+      && strContains(bk.wgsl, "cos(")
+      && strContains(bk.wgsl, "atomicCompareExchangeWeak("),
+    Err(_) -> false,
+  };
+  check("WGSL reverse-mode AD (tryCompileWgslWithGrad fwd + bwd WGSL)", adOk);
 
-    // 4. Pluggable WgComputeHost caching + zero-recompile scalar update
-    let compileCalls = cell 0;
-    let dispatchCalls = cell 0;
-    let lastWgX = cell 0i32;
-    let host = WgComputeHost {
-        compilePipeline: (_sig, _entry, _src) -> {
-            compileCalls <- @compileCalls + 1;
-            intToI32(@compileCalls)
-        },
-        dispatchKernel: (_pid, _bufs, _sc, _gx, _gy, _bs, wgX) -> {
-            dispatchCalls <- @dispatchCalls + 1;
-            lastWgX <- wgX
-        },
-    };
-    wgDispatch(host, kElem);
-    wgSetScalarF32(kElem, 0, 0.75);
-    wgDispatch(host, kElem);
-    check("WebGPU WgComputeHost caches pipeline across dispatches (1 compile, 2 dispatches)",
-          @compileCalls == 1 && @dispatchCalls == 2 && @lastWgX == 1i32)
+  // 4. Pluggable WgComputeHost caching + zero-recompile scalar update
+  let compileCalls = cell 0;
+  let dispatchCalls = cell 0;
+  let lastWgX = cell 0i32;
+  let host = WgComputeHost {
+    compilePipeline: (_sig, _entry, _src) -> {
+      compileCalls <- @compileCalls + 1;
+      intToI32(@compileCalls)
+    },
+    dispatchKernel: (_pid, _bufs, _sc, _gx, _gy, _bs, wgX) -> {
+      dispatchCalls <- @dispatchCalls + 1;
+      lastWgX <- wgX
+    },
+  };
+  wgDispatch(host, kElem);
+  wgSetScalarF32(kElem, 0, 0.75);
+  wgDispatch(host, kElem);
+  check("WebGPU WgComputeHost caches pipeline across dispatches (1 compile, 2 dispatches)",
+    @compileCalls == 1 && @dispatchCalls == 2 && @lastWgX == 1i32)
 }
 
 def testAtomicOps(dev: Device, tag: String): Void = {
-    let n = 4096;
-    let state = field1DI(dev, 4);
-    fieldZeroI(state);
-    fieldSet1I(state, 2, 1065353216);
-    let ids = field1DI(dev, n);
-    let slots = field1DI(dev, n);
-    let keys = field1DI(dev, n);
-    launchElements(dev, "atomic_append", n, () -> {
-        let h = useFieldI(state);
-        let out = useFieldI(ids);
-        let pos = useFieldI(slots);
-        let bits = useFieldI(keys);
-        let i = globalId();
-        let x = bitAnd(bitXor(i * 73, i32(149)), i32(4095));
-        atomicMinI(h, i32(0), x - 2048);
-        atomicMaxI(h, i32(1), x - 2048);
-        let key = kFloatToOrderedI32(i2f(x + 1) / 4096.0);
-        atomicMinI(h, i32(2), key);
-        let slot = atomicFetchAddI(h, i32(3), i32(1));
-        write1I(pos, i, slot);
-        write1I(out, slot, i);
-        let v = bitOr(shl(i, i32(8)), i32(85));
-        write1I(bits, i, shr(f32ToBits(bitsToF32(bitOr(v, i32(1065353216)))), i32(8)))
-    });
-    sync(dev);
-    check(tag + " 4096 signed min/max and exact ordered min 1/4096",
-          fieldGet1I(state, 0) == -2048 && fieldGet1I(state, 1) == 2047 &&
-          fieldGet1I(state, 2) == 964689920);
-    let appendOk = cell (fieldGet1I(state, 3) == n);
-    let bitsOk = cell true;
-    let i = cell 0;
-    while (@i < n) {
-        let slot = fieldGet1I(slots, @i);
-        if (slot < 0 || slot >= n || fieldGet1I(ids, slot) != @i) appendOk <- false else ();
-        if (fieldGet1I(keys, @i) != 4161536 + @i) bitsOk <- false else ();
-        i <- @i + 1
-    };
-    check(tag + " append 4096 unique slots and inverse mapping", @appendOk);
-    check(tag + " bit operations and f32 bitcast", @bitsOk);
+  let n = 4096;
+  let state = field1DI(dev, 4);
+  fieldZeroI(state);
+  fieldSet1I(state, 2, 1065353216);
+  let ids = field1DI(dev, n);
+  let slots = field1DI(dev, n);
+  let keys = field1DI(dev, n);
+  launchElements(dev, "atomic_append", n, () -> {
+    let h = useFieldI(state);
+    let out = useFieldI(ids);
+    let pos = useFieldI(slots);
+    let bits = useFieldI(keys);
+    let i = globalId();
+    let x = bitAnd(bitXor(i * 73, i32(149)), i32(4095));
+    atomicMinI(h, i32(0), x - 2048);
+    atomicMaxI(h, i32(1), x - 2048);
+    let key = kFloatToOrderedI32(i2f(x + 1) / 4096.0);
+    atomicMinI(h, i32(2), key);
+    let slot = atomicFetchAddI(h, i32(3), i32(1));
+    write1I(pos, i, slot);
+    write1I(out, slot, i);
+    let v = bitOr(shl(i, i32(8)), i32(85));
+    write1I(bits, i, shr(f32ToBits(bitsToF32(bitOr(v, i32(1065353216)))), i32(8)))
+  });
+  sync(dev);
+  check(tag + " 4096 signed min/max and exact ordered min 1/4096",
+    fieldGet1I(state, 0) == -2048 && fieldGet1I(state, 1) == 2047 &&
+    fieldGet1I(state, 2) == 964689920);
+  let appendOk = cell (fieldGet1I(state, 3) == n);
+  let bitsOk = cell true;
+  let i = cell 0;
+  while (@i < n) {
+    let slot = fieldGet1I(slots, @i);
+    if (slot < 0 || slot >= n || fieldGet1I(ids, slot) != @i) appendOk <- false else ();
+    if (fieldGet1I(keys, @i) != 4161536 + @i) bitsOk <- false else ();
+    i <- @i + 1
+  };
+  check(tag + " append 4096 unique slots and inverse mapping", @appendOk);
+  check(tag + " bit operations and f32 bitcast", @bitsOk);
 
-    let f = field1DF(dev, 1);
-    launchElements(dev, "atomic_return", 1, () -> {
-        let h = useFieldI(state);
-        let out = useFieldI(keys);
-        let hf = useFieldF(f);
-        let z = i32(0);
-        atomicStoreI(h, z, i32(5));
-        write1I(out, z, atomicFetchMinI(h, z, i32(-7)));
-        write1I(out, i32(1), atomicFetchMaxI(h, z, i32(8)));
-        write1I(out, i32(2), atomicFetchOrI(h, z, i32(3)));
-        write1I(out, i32(3), atomicCasI(h, z, i32(10), i32(-1)));
-        write1I(out, i32(4), atomicCasI(h, z, i32(11), i32(-33)));
-        write1I(out, i32(5), atomicLoadI(h, z));
-        atomicStoreF(hf, z, kOrderedI32ToFloat(kFloatToOrderedI32(f32(-1.25))));
-        atomicAdd1F(hf, z, f32(0.25));
-        write1I(out, i32(6), f32ToBits(atomicLoadF(hf, z)));
-        write1I(out, i32(7), shr(i32(-4), i32(33)))
-    });
-    sync(dev);
-    check(tag + " fetch min/max/or, CAS mismatch + success, atomic i32/f32 load/store",
-          fieldGet1I(keys, 0) == 5 && fieldGet1I(keys, 1) == -7 &&
-          fieldGet1I(keys, 2) == 8 && fieldGet1I(keys, 3) == 11 &&
-          fieldGet1I(keys, 4) == 11 && fieldGet1I(keys, 5) == -33 &&
-          fieldGet1I(keys, 6) == -1082130432 && fieldGet1I(keys, 7) == -2)
+  let f = field1DF(dev, 1);
+  launchElements(dev, "atomic_return", 1, () -> {
+    let h = useFieldI(state);
+    let out = useFieldI(keys);
+    let hf = useFieldF(f);
+    let z = i32(0);
+    atomicStoreI(h, z, i32(5));
+    write1I(out, z, atomicFetchMinI(h, z, i32(-7)));
+    write1I(out, i32(1), atomicFetchMaxI(h, z, i32(8)));
+    write1I(out, i32(2), atomicFetchOrI(h, z, i32(3)));
+    write1I(out, i32(3), atomicCasI(h, z, i32(10), i32(-1)));
+    write1I(out, i32(4), atomicCasI(h, z, i32(11), i32(-33)));
+    write1I(out, i32(5), atomicLoadI(h, z));
+    atomicStoreF(hf, z, kOrderedI32ToFloat(kFloatToOrderedI32(f32(-1.25))));
+    atomicAdd1F(hf, z, f32(0.25));
+    write1I(out, i32(6), f32ToBits(atomicLoadF(hf, z)));
+    write1I(out, i32(7), shr(i32(-4), i32(33)))
+  });
+  sync(dev);
+  check(tag + " fetch min/max/or, CAS mismatch + success, atomic i32/f32 load/store",
+    fieldGet1I(keys, 0) == 5 && fieldGet1I(keys, 1) == -7 &&
+    fieldGet1I(keys, 2) == 8 && fieldGet1I(keys, 3) == 11 &&
+    fieldGet1I(keys, 4) == 11 && fieldGet1I(keys, 5) == -33 &&
+    fieldGet1I(keys, 6) == -1082130432 && fieldGet1I(keys, 7) == -2)
 }
 
 def testBlockScan(dev: Device, tag: String, n: Int, width: Int): Void = {
-    let input = field1DI(dev, n + 1);
-    let output = field1DI(dev, n + 1);
-    fieldSet1I(output, n, -999);
-    let i = cell 0;
-    while (@i < n) {
-        fieldSet1I(input, @i, @i % 7 - 2);
-        i <- @i + 1
-    };
-    launchTiled(dev, "scan", calcNumBlocks(n, width), width, () -> {
-        let src = useFieldI(input);
-        let dst = useFieldI(output);
-        let gid = globalId();
-        let active = ltI(gid, paramI32(n));
-        let v = varNewI(i32(0));
-        ifThen(active, () -> varSetI(v, read1I(src, gid)));
-        let sum = blockExclusiveScanI(varGetI(v));
-        ifThen(active, () -> write1I(dst, groupId() * width + localId(), sum))
-    });
-    sync(dev);
-    let ok = cell (fieldGet1I(output, n) == -999);
-    let acc = cell 0;
-    i <- 0;
-    while (@i < n) {
-        if (@i % width == 0) acc <- 0 else ();
-        if (fieldGet1I(output, @i) != @acc) ok <- false else ();
-        acc <- @acc + @i % 7 - 2;
-        i <- @i + 1
-    };
-    check(tag + " block exclusive scan width=" + intToStr(width) + " n=" + intToStr(n), @ok)
+  let input = field1DI(dev, n + 1);
+  let output = field1DI(dev, n + 1);
+  fieldSet1I(output, n, -999);
+  let i = cell 0;
+  while (@i < n) {
+    fieldSet1I(input, @i, @i % 7 - 2);
+    i <- @i + 1
+  };
+  launchTiled(dev, "scan", calcNumBlocks(n, width), width, () -> {
+    let src = useFieldI(input);
+    let dst = useFieldI(output);
+    let gid = globalId();
+    let active = ltI(gid, paramI32(n));
+    let v = varNewI(i32(0));
+    ifThen(active, () -> varSetI(v, read1I(src, gid)));
+    let sum = blockExclusiveScanI(varGetI(v));
+    ifThen(active, () -> write1I(dst, groupId() * width + localId(), sum))
+  });
+  sync(dev);
+  let ok = cell (fieldGet1I(output, n) == -999);
+  let acc = cell 0;
+  i <- 0;
+  while (@i < n) {
+    if (@i % width == 0) acc <- 0 else ();
+    if (fieldGet1I(output, @i) != @acc) ok <- false else ();
+    acc <- @acc + @i % 7 - 2;
+    i <- @i + 1
+  };
+  check(tag + " block exclusive scan width=" + intToStr(width) + " n=" + intToStr(n), @ok)
 }
 
 def testCollectives(dev: Device, tag: String): Void = {
-    testAtomicOps(dev, tag);
-    testBlockScan(dev, tag, 0, 64);
-    testBlockScan(dev, tag, 1, 64);
-    testBlockScan(dev, tag, 63, 64);
-    testBlockScan(dev, tag, 64, 64);
-    testBlockScan(dev, tag, 65, 64);
-    testBlockScan(dev, tag, 1000, 64);
-    testBlockScan(dev, tag, 129, 63);
-    let exchange = field1DI(dev, 128);
-    launchTiled(dev, "storage_exchange", 1, 64, () -> {
-        let exch = useFieldI(exchange);
-        let lane = localId();
-        atomicStoreI(exch, lane, lane);
-        storageBarrier();
-        let old = atomicFetchAddI(exch, modI(lane + 1, i32(64)), i32(2));
-        write1I(exch, lane + 64, old)
-    });
-    sync(dev);
-    check(tag + " storage barrier and indexed fetch", fieldGet1I(exchange, 0) == 2 &&
-          fieldGet1I(exchange, 127) == 0 && fieldGet1I(exchange, 64) == 1)
+  testAtomicOps(dev, tag);
+  testBlockScan(dev, tag, 0, 64);
+  testBlockScan(dev, tag, 1, 64);
+  testBlockScan(dev, tag, 63, 64);
+  testBlockScan(dev, tag, 64, 64);
+  testBlockScan(dev, tag, 65, 64);
+  testBlockScan(dev, tag, 1000, 64);
+  testBlockScan(dev, tag, 129, 63);
+  let exchange = field1DI(dev, 128);
+  launchTiled(dev, "storage_exchange", 1, 64, () -> {
+    let exch = useFieldI(exchange);
+    let lane = localId();
+    atomicStoreI(exch, lane, lane);
+    storageBarrier();
+    let old = atomicFetchAddI(exch, modI(lane + 1, i32(64)), i32(2));
+    write1I(exch, lane + 64, old)
+  });
+  sync(dev);
+  check(tag + " storage barrier and indexed fetch", fieldGet1I(exchange, 0) == 2 &&
+    fieldGet1I(exchange, 127) == 0 && fieldGet1I(exchange, 64) == 1)
 }
 
 def testCollectiveCodegen(): Void = {
-    let build = () -> {
-        let a = useWgBufI(wgBufFromExternal(1i32, 128));
-        let f = useWgBufF(wgBufFromExternal(2i32, 64));
-        let lane = localId();
-        wgWriteI(a, lane, lane);
-        wgWriteF(f, lane, f32(1.0));
-        storageBarrier();
-        wgAtomicMinI(a, lane, i32(-1));
-        wgAtomicMaxI(a, lane, i32(4));
-        let old = wgAtomicFetchAddI(a, lane, i32(3));
-        let v = wgAtomicCasI(a, lane, i32(7), i32(9));
-        wgAtomicAddF(f, lane, wgReadF(f, lane));
-        wgWriteI(a, lane + 64, blockExclusiveScanI(wgReadI(a, lane) + old + v))
-    };
-    let b = builderNew("collective", LaunchBlocks(64));
-    withActiveBuilder(b, build);
-    let ir = builderFinish(b);
-    let m = emitMslKernel(ir);
-    let k = compileWgslBlocks("collective", 2, 64, build);
-    let w = k.wgsl;
-    let cu = emitCudaKernel(ir);
-    check("MSL signed atomics, shared and device barriers", strContains(m, "atomic_fetch_min_explicit") &&
-          strContains(m, "atomic_fetch_max_explicit") && strContains(m, "sdr_cas_i32(&b0") &&
-          strContains(m, "atomic_store_explicit") && strContains(m, "mem_flags::mem_device") &&
-          strContains(m, "mem_flags::mem_threadgroup") && !strContains(m, "if (int(sdr_tid)"));
-    check("WGSL block bindings, strong CAS and uniform barriers", k.byGroups && k.gridX == 2 &&
-          strContains(w, "atomicMin(") && strContains(w, "atomicMax(") && strContains(w, "atomicAdd(") &&
-          strContains(w, "r.exchanged ||") && strContains(w, "atomicLoad(&b0") && strContains(w, "atomicStore(&b0") &&
-          strContains(w, "atomicStore(&b1") && strContains(w, "bitcast<f32>(atomicLoad(&b1") &&
-          strContains(w, "storageBarrier();") && strContains(w, "workgroupBarrier();") && !strContains(w, "return;"));
-    check("CUDA integer fetch, CAS and barriers", strContains(cu, "atomicMin(&b0") &&
-          strContains(cu, "atomicMax(&b0") && strContains(cu, "atomicCAS(&b0") &&
-          strContains(cu, "__syncthreads();") && !strContains(cu, "if (sdr_tid"));
-    let readOnly = compileWgslElements("load_only", 1, () -> {
-        let src = useWgBufI(wgBufFromExternal(1i32, 1));
-        let dst = useWgBufI(wgBufFromExternal(2i32, 1));
-        let saved = wgAtomicLoadI(src, i32(0));
-        ifThen(eqI(saved, i32(0)), () -> {
-            let _ = wgAtomicCasI(dst, i32(0), saved, i32(7));
-            ()
-        })
-    });
-    check("load-only atomic binding and nested CAS write tracking",
-        strContains(readOnly.wgsl, "atomicLoad(&b0") &&
-        match (vecGet(readOnly.writtenBufs, 0), vecGet(readOnly.writtenBufs, 1)) {
-            (Some(false), Some(true)) -> true,
-            _ -> false,
-        });
-    let bad = builderNew("unsupported", LaunchElements);
-    withActiveBuilder(bad, () -> {
-        let x = useWgBufF(wgBufFromExternal(1i32, 1));
-        ifThen(eqI(threadId(), i32(0)), () -> emitStmt(bad, SAtomic(AtomMin, x.slot, TyF32, i32(0).id, f32(0.0).id)))
-    });
-    let invalid = builderFinish(bad);
-    let unsafeLaunch = builderNew("early_exit", LaunchElements);
-    withActiveBuilder(unsafeLaunch, () -> storageBarrier());
-    let elementIR = builderFinish(unsafeLaunch);
-    check("element mode rejects barriers before nonuniform early exit",
-        match (tryEmitMslKernel(elementIR), tryEmitWgslKernel(elementIR)) {
-            (Err(_), Err(_)) -> true,
-            _ -> false,
-        });
-    check("MSL and WGSL reject nested f32 atomicMin before emitting code",
-        match (tryEmitMslKernel(invalid), tryEmitWgslKernel(invalid)) {
-            (Err(a), Err(c)) -> strContains(a, "unsupported atomic") && strContains(c, "unsupported atomic"),
-            _ -> false,
-        })
+  let build = () -> {
+    let a = useWgBufI(wgBufFromExternal(1i32, 128));
+    let f = useWgBufF(wgBufFromExternal(2i32, 64));
+    let lane = localId();
+    wgWriteI(a, lane, lane);
+    wgWriteF(f, lane, f32(1.0));
+    storageBarrier();
+    wgAtomicMinI(a, lane, i32(-1));
+    wgAtomicMaxI(a, lane, i32(4));
+    let old = wgAtomicFetchAddI(a, lane, i32(3));
+    let v = wgAtomicCasI(a, lane, i32(7), i32(9));
+    wgAtomicAddF(f, lane, wgReadF(f, lane));
+    wgWriteI(a, lane + 64, blockExclusiveScanI(wgReadI(a, lane) + old + v))
+  };
+  let b = builderNew("collective", LaunchBlocks(64));
+  withActiveBuilder(b, build);
+  let ir = builderFinish(b);
+  let m = emitMslKernel(ir);
+  let k = compileWgslBlocks("collective", 2, 64, build);
+  let w = k.wgsl;
+  let cu = emitCudaKernel(ir);
+  check("MSL signed atomics, shared and device barriers", strContains(m, "atomic_fetch_min_explicit") &&
+    strContains(m, "atomic_fetch_max_explicit") && strContains(m, "sdr_cas_i32(&b0") &&
+    strContains(m, "atomic_store_explicit") && strContains(m, "mem_flags::mem_device") &&
+    strContains(m, "mem_flags::mem_threadgroup") && !strContains(m, "if (int(sdr_tid)"));
+  check("WGSL block bindings, strong CAS and uniform barriers", k.byGroups && k.gridX == 2 &&
+    strContains(w, "atomicMin(") && strContains(w, "atomicMax(") && strContains(w, "atomicAdd(") &&
+    strContains(w, "r.exchanged ||") && strContains(w, "atomicLoad(&b0") && strContains(w, "atomicStore(&b0") &&
+    strContains(w, "atomicStore(&b1") && strContains(w, "bitcast<f32>(atomicLoad(&b1") &&
+    strContains(w, "storageBarrier();") && strContains(w, "workgroupBarrier();") && !strContains(w, "return;"));
+  check("CUDA integer fetch, CAS and barriers", strContains(cu, "atomicMin(&b0") &&
+    strContains(cu, "atomicMax(&b0") && strContains(cu, "atomicCAS(&b0") &&
+    strContains(cu, "__syncthreads();") && !strContains(cu, "if (sdr_tid"));
+  let readOnly = compileWgslElements("load_only", 1, () -> {
+    let src = useWgBufI(wgBufFromExternal(1i32, 1));
+    let dst = useWgBufI(wgBufFromExternal(2i32, 1));
+    let saved = wgAtomicLoadI(src, i32(0));
+    ifThen(eqI(saved, i32(0)), () -> {
+      let _ = wgAtomicCasI(dst, i32(0), saved, i32(7));
+      ()
+    })
+  });
+  check("load-only atomic binding and nested CAS write tracking",
+    strContains(readOnly.wgsl, "atomicLoad(&b0") &&
+    match (vecGet(readOnly.writtenBufs, 0), vecGet(readOnly.writtenBufs, 1)) {
+      (Some(false), Some(true)) -> true,
+      _ -> false,
+  });
+  let bad = builderNew("unsupported", LaunchElements);
+  withActiveBuilder(bad, () -> {
+    let x = useWgBufF(wgBufFromExternal(1i32, 1));
+    ifThen(eqI(threadId(), i32(0)), () -> emitStmt(bad, SAtomic(AtomMin, x.slot, TyF32, i32(0).id, f32(0.0).id)))
+  });
+  let invalid = builderFinish(bad);
+  let unsafeLaunch = builderNew("early_exit", LaunchElements);
+  withActiveBuilder(unsafeLaunch, () -> storageBarrier());
+  let elementIR = builderFinish(unsafeLaunch);
+  check("element mode rejects barriers before nonuniform early exit",
+    match (tryEmitMslKernel(elementIR), tryEmitWgslKernel(elementIR)) {
+      (Err(_), Err(_)) -> true,
+      _ -> false,
+  });
+  check("MSL and WGSL reject nested f32 atomicMin before emitting code",
+    match (tryEmitMslKernel(invalid), tryEmitWgslKernel(invalid)) {
+      (Err(a), Err(c)) -> strContains(a, "unsupported atomic") && strContains(c, "unsupported atomic"),
+      _ -> false,
+  })
 }
 
 def main(): Void = {
-    printLn("=== kernel.sdr M1 + M2 + M3 Test Suite ===");
-    testCudaCodegen();
-    testCollectiveCodegen();
-    testCudaExternalLazyHostMirror();
+  printLn("=== kernel.sdr M1 + M2 + M3 Test Suite ===");
+  testCudaCodegen();
+  testCollectiveCodegen();
+  testCudaExternalLazyHostMirror();
 
-    printLn("[CPU Backend (Multi-Core pthread)]");
-    testZeroRecompileAndLosslessInt(Cpu, "CPU");
-    testZeroCopyExternalBridge(Cpu, "CPU");
-    testAtomicScatter(Cpu, "CPU");
-    testCollectives(Cpu, "CPU");
-    let cpuLayoutSum = testLayoutDecoupling(Cpu, "CPU");
-    testTiledReduction(Cpu, "CPU");
-    let (cpuY, cpuVy, cpuBounds, cpuTraces) = runMpm88(Cpu, SoA, 25);
-    let (cpuY_aos, _, _, _) = runMpm88(Cpu, AoS, 25);
-    let (cpuY_morton, _, _, _) = runMpm88(Cpu, Morton, 25);
-    check("CPU MPM88 gravity descent & in-bounds (meanY=" + floatToStr(cpuY) + ", meanVy=" + floatToStr(cpuVy) + ")",
-          cpuBounds && cpuY < 0.59 && cpuVy < -0.5);
-    check("CPU MPM88 SoA == AoS == Morton Z-order (plain ADT)", approxEq(cpuY, cpuY_aos, 1.0e-5) && approxEq(cpuY, cpuY_morton, 1.0e-5));
-    check("CPU MPM88 25-step hot loop traces only 4 kernels (got " + intToStr(cpuTraces) + ")", cpuTraces == 4);
-    testBitmaskedSparse(Cpu, "CPU");
-    testAdGradcheck(Cpu, "CPU");
-    testDiffPhysicsInverse(Cpu, "CPU");
-    testCanvasRender(Cpu, "CPU");
-    testDlPrimitives(Cpu, "CPU");
-    testErgonomicEdsl(Cpu, "CPU");
-    testTileMmaAndSoftmax(Cpu, "CPU");
-    testAstraRegressions(Cpu, "CPU");
+  printLn("[CPU Backend (Multi-Core pthread)]");
+  testZeroRecompileAndLosslessInt(Cpu, "CPU");
+  testZeroCopyExternalBridge(Cpu, "CPU");
+  testAtomicScatter(Cpu, "CPU");
+  testCollectives(Cpu, "CPU");
+  let cpuLayoutSum = testLayoutDecoupling(Cpu, "CPU");
+  testTiledReduction(Cpu, "CPU");
+  let (cpuY, cpuVy, cpuBounds, cpuTraces) = runMpm88(Cpu, SoA, 25);
+  let (cpuY_aos, _, _, _) = runMpm88(Cpu, AoS, 25);
+  let (cpuY_morton, _, _, _) = runMpm88(Cpu, Morton, 25);
+  check("CPU MPM88 gravity descent & in-bounds (meanY=" + floatToStr(cpuY) + ", meanVy=" + floatToStr(cpuVy) + ")",
+    cpuBounds && cpuY < 0.59 && cpuVy < -0.5);
+  check("CPU MPM88 SoA == AoS == Morton Z-order (plain ADT)", approxEq(cpuY, cpuY_aos, 1.0e-5) && approxEq(cpuY, cpuY_morton, 1.0e-5));
+  check("CPU MPM88 25-step hot loop traces only 4 kernels (got " + intToStr(cpuTraces) + ")", cpuTraces == 4);
+  testBitmaskedSparse(Cpu, "CPU");
+  testAdGradcheck(Cpu, "CPU");
+  testDiffPhysicsInverse(Cpu, "CPU");
+  testCanvasRender(Cpu, "CPU");
+  testDlPrimitives(Cpu, "CPU");
+  testErgonomicEdsl(Cpu, "CPU");
+  testTileMmaAndSoftmax(Cpu, "CPU");
+  testAstraRegressions(Cpu, "CPU");
 
-    if (metalAvailable()) {
-        printLn("[Apple Metal GPU Backend (Zero-C)]");
-        let gpu = Metal(0);
-        testZeroRecompileAndLosslessInt(gpu, "Metal");
-        testZeroCopyExternalBridge(gpu, "Metal");
-        testAtomicScatter(gpu, "Metal");
-        testCollectives(gpu, "Metal");
-        let gpuLayoutSum = testLayoutDecoupling(gpu, "Metal");
-        check("CPU vs Metal Generic ADT SNode parity", approxEq(cpuLayoutSum, gpuLayoutSum, 1.0e-4));
-        testTiledReduction(gpu, "Metal");
-        let (gpuY, gpuVy, gpuBounds, gpuTraces) = runMpm88(gpu, SoA, 25);
-        let (gpuY_aos, _, _, _) = runMpm88(gpu, AoS, 25);
-        let (gpuY_morton, _, _, _) = runMpm88(gpu, Morton, 25);
-        check("Metal MPM88 gravity descent & in-bounds (meanY=" + floatToStr(gpuY) + ", meanVy=" + floatToStr(gpuVy) + ")",
-              gpuBounds && gpuY < 0.59 && gpuVy < -0.5);
-        check("Metal MPM88 SoA == AoS == Morton Z-order (plain ADT)", approxEq(gpuY, gpuY_aos, 1.0e-5) && approxEq(gpuY, gpuY_morton, 1.0e-5));
-        check("Metal MPM88 25-step hot loop traces only 4 kernels", gpuTraces == 4);
-        check("CPU vs Metal MPM88 25-step trajectory parity", approxEq(cpuY, gpuY, 1.0e-4) && approxEq(cpuVy, gpuVy, 1.0e-3));
-        testBitmaskedSparse(gpu, "Metal");
-        testAdGradcheck(gpu, "Metal");
-        testDiffPhysicsInverse(gpu, "Metal");
-        testCanvasRender(gpu, "Metal");
-        testDlPrimitives(gpu, "Metal");
-        testErgonomicEdsl(gpu, "Metal");
-        testTileMmaAndSoftmax(gpu, "Metal");
-        testAstraRegressions(gpu, "Metal");
-        // Verify Metal cache eviction keeps existing CompiledKernel alive & metalFlush reclaims batches.
-        let mIn = field1DF(gpu, 16);
-        let mOut = field1DF(gpu, 16);
-        fieldSet1F(mIn, 3, 5.0);
-        let savedK = compileElements(gpu, "metal_cache_survive", 16, () -> {
-            let hi = useFieldF(mIn);
-            let ho = useFieldF(mOut);
-            let idx = threadId();
-            write1F(ho, idx, read1F(hi, idx) * 2.0)
-        });
-        clearGpuKernelCaches();
-        dispatch(savedK);
-        metalFlush();
-        sync(gpu);
-        check("Metal cache clear preserves live CompiledKernel & reclaims in-flight batches",
-              approxEq(fieldGet1F(mOut, 3), 10.0, 1.0e-5) && metalInFlightBatchCount() == 0)
-    } else {
-        printLn("[Metal not available on this host, skipping GPU checks]")
-    };
+  if (metalAvailable()) {
+    printLn("[Apple Metal GPU Backend (Zero-C)]");
+    let gpu = Metal(0);
+    testZeroRecompileAndLosslessInt(gpu, "Metal");
+    testZeroCopyExternalBridge(gpu, "Metal");
+    testAtomicScatter(gpu, "Metal");
+    testCollectives(gpu, "Metal");
+    let gpuLayoutSum = testLayoutDecoupling(gpu, "Metal");
+    check("CPU vs Metal Generic ADT SNode parity", approxEq(cpuLayoutSum, gpuLayoutSum, 1.0e-4));
+    testTiledReduction(gpu, "Metal");
+    let (gpuY, gpuVy, gpuBounds, gpuTraces) = runMpm88(gpu, SoA, 25);
+    let (gpuY_aos, _, _, _) = runMpm88(gpu, AoS, 25);
+    let (gpuY_morton, _, _, _) = runMpm88(gpu, Morton, 25);
+    check("Metal MPM88 gravity descent & in-bounds (meanY=" + floatToStr(gpuY) + ", meanVy=" + floatToStr(gpuVy) + ")",
+      gpuBounds && gpuY < 0.59 && gpuVy < -0.5);
+    check("Metal MPM88 SoA == AoS == Morton Z-order (plain ADT)", approxEq(gpuY, gpuY_aos, 1.0e-5) && approxEq(gpuY, gpuY_morton, 1.0e-5));
+    check("Metal MPM88 25-step hot loop traces only 4 kernels", gpuTraces == 4);
+    check("CPU vs Metal MPM88 25-step trajectory parity", approxEq(cpuY, gpuY, 1.0e-4) && approxEq(cpuVy, gpuVy, 1.0e-3));
+    testBitmaskedSparse(gpu, "Metal");
+    testAdGradcheck(gpu, "Metal");
+    testDiffPhysicsInverse(gpu, "Metal");
+    testCanvasRender(gpu, "Metal");
+    testDlPrimitives(gpu, "Metal");
+    testErgonomicEdsl(gpu, "Metal");
+    testTileMmaAndSoftmax(gpu, "Metal");
+    testAstraRegressions(gpu, "Metal");
+    // Verify Metal cache eviction keeps existing CompiledKernel alive & metalFlush reclaims batches.
+    let mIn = field1DF(gpu, 16);
+    let mOut = field1DF(gpu, 16);
+    fieldSet1F(mIn, 3, 5.0);
+    let savedK = compileElements(gpu, "metal_cache_survive", 16, () -> {
+      let hi = useFieldF(mIn);
+      let ho = useFieldF(mOut);
+      let idx = threadId();
+      write1F(ho, idx, read1F(hi, idx) * 2.0)
+    });
+    clearGpuKernelCaches();
+    dispatch(savedK);
+    metalFlush();
+    sync(gpu);
+    check("Metal cache clear preserves live CompiledKernel & reclaims in-flight batches",
+      approxEq(fieldGet1F(mOut, 3), 10.0, 1.0e-5) && metalInFlightBatchCount() == 0)
+  } else {
+    printLn("[Metal not available on this host, skipping GPU checks]")
+  };
 
-    if (cudaAvailable()) {
-        printLn("[NVIDIA CUDA GPU Backend (Zero-nvcc NVRTC)]");
-        let cu = Cuda(0);
-        testZeroRecompileAndLosslessInt(cu, "CUDA");
-        testCudaExternalLazyEndToEnd(cu);
-        testAtomicScatter(cu, "CUDA");
-        testCollectives(cu, "CUDA");
-        let cuLayoutSum = testLayoutDecoupling(cu, "CUDA");
-        check("CPU vs CUDA Generic ADT SNode parity", approxEq(cpuLayoutSum, cuLayoutSum, 1.0e-4));
-        testTiledReduction(cu, "CUDA");
-        let (cuY, cuVy, cuBounds, cuTraces) = runMpm88(cu, SoA, 25);
-        let (cuY_morton, _, _, _) = runMpm88(cu, Morton, 25);
-        check("CUDA MPM88 gravity descent & in-bounds (meanY=" + floatToStr(cuY) + ", meanVy=" + floatToStr(cuVy) + ")",
-              cuBounds && cuY < 0.59 && cuVy < -0.5);
-        check("CUDA MPM88 SoA == Morton Z-order (plain ADT)", approxEq(cuY, cuY_morton, 1.0e-5));
-        check("CUDA MPM88 25-step hot loop traces only 4 kernels", cuTraces == 4);
-        check("CPU vs CUDA MPM88 25-step trajectory parity", approxEq(cpuY, cuY, 1.0e-4) && approxEq(cpuVy, cuVy, 1.0e-3));
-        testBitmaskedSparse(cu, "CUDA");
-        testAdGradcheck(cu, "CUDA");
-        testDiffPhysicsInverse(cu, "CUDA");
-        testCanvasRender(cu, "CUDA");
-        testDlPrimitives(cu, "CUDA");
-        testErgonomicEdsl(cu, "CUDA");
-        testTileMmaAndSoftmax(cu, "CUDA");
-        testAstraRegressions(cu, "CUDA")
-    } else {
-        printLn("[CUDA not available on this host, skipping NVIDIA GPU checks]")
-    };
+  if (cudaAvailable()) {
+    printLn("[NVIDIA CUDA GPU Backend (Zero-nvcc NVRTC)]");
+    let cu = Cuda(0);
+    testZeroRecompileAndLosslessInt(cu, "CUDA");
+    testCudaExternalLazyEndToEnd(cu);
+    testAtomicScatter(cu, "CUDA");
+    testCollectives(cu, "CUDA");
+    let cuLayoutSum = testLayoutDecoupling(cu, "CUDA");
+    check("CPU vs CUDA Generic ADT SNode parity", approxEq(cpuLayoutSum, cuLayoutSum, 1.0e-4));
+    testTiledReduction(cu, "CUDA");
+    let (cuY, cuVy, cuBounds, cuTraces) = runMpm88(cu, SoA, 25);
+    let (cuY_morton, _, _, _) = runMpm88(cu, Morton, 25);
+    check("CUDA MPM88 gravity descent & in-bounds (meanY=" + floatToStr(cuY) + ", meanVy=" + floatToStr(cuVy) + ")",
+      cuBounds && cuY < 0.59 && cuVy < -0.5);
+    check("CUDA MPM88 SoA == Morton Z-order (plain ADT)", approxEq(cuY, cuY_morton, 1.0e-5));
+    check("CUDA MPM88 25-step hot loop traces only 4 kernels", cuTraces == 4);
+    check("CPU vs CUDA MPM88 25-step trajectory parity", approxEq(cpuY, cuY, 1.0e-4) && approxEq(cpuVy, cuVy, 1.0e-3));
+    testBitmaskedSparse(cu, "CUDA");
+    testAdGradcheck(cu, "CUDA");
+    testDiffPhysicsInverse(cu, "CUDA");
+    testCanvasRender(cu, "CUDA");
+    testDlPrimitives(cu, "CUDA");
+    testErgonomicEdsl(cu, "CUDA");
+    testTileMmaAndSoftmax(cu, "CUDA");
+    testAstraRegressions(cu, "CUDA")
+  } else {
+    printLn("[CUDA not available on this host, skipping NVIDIA GPU checks]")
+  };
 
-    // Contract & grid-blocking regressions
-    testWgslAndWebGpu();
-    testLinalg3D(Cpu, "CPU");
-    if (metalAvailable()) testLinalg3D(Metal(0), "Metal") else ();
+  // Contract & grid-blocking regressions
+  testWgslAndWebGpu();
+  testLinalg3D(Cpu, "CPU");
+  if (metalAvailable()) testLinalg3D(Metal(0), "Metal") else ();
 
-    check("Contract calcNumBlocks positive & zero/neg guards",
-          calcNumBlocks(1000, 256) == ((1000 - 1) / 256) + 1 &&
-          calcNumBlocks(256, 256) == 1 && calcNumBlocks(1, 256) == 1 &&
-          calcNumBlocks(0, 256) == 0 && calcNumBlocks(100, 0) == 0 && calcNumBlocks(100, -4) == 0);
-    check("Contract safeBufCount & morton2DHost non-neg",
-          safeBufCount(0) == 1 && safeBufCount(-5) == 1 && safeBufCount(7) == 7 && safeBufCount(16) == 16 &&
-          morton2DHost(0, 0) == 0 && morton2DHost(1, 0) == 1 && morton2DHost(0, 1) == 2 &&
-          morton2DHost(3, 3) == 15 && morton2DHost(1024, 1024) >= 0);
-    check("Contract device predicates",
-          !isMetal(Cpu) && !isCuda(Cpu) && isMetal(Metal(0)) && isCuda(Cuda(0)));
-    let zeroBlockSf: SparseField2D GridCell = sparseField2D(Cpu, 2, 2, 0, 3);
-    check("Contract sparseGet2 blockSz<=0 div_by_zero guard",
-          approxEq(sparseGet2(zeroBlockSf, 0, 0, 0), 0.0, 1.0e-5));
+  check("Contract calcNumBlocks positive & zero/neg guards",
+    calcNumBlocks(1000, 256) == ((1000 - 1) / 256) + 1 &&
+    calcNumBlocks(256, 256) == 1 && calcNumBlocks(1, 256) == 1 &&
+    calcNumBlocks(0, 256) == 0 && calcNumBlocks(100, 0) == 0 && calcNumBlocks(100, -4) == 0);
+  check("Contract safeBufCount & morton2DHost non-neg",
+    safeBufCount(0) == 1 && safeBufCount(-5) == 1 && safeBufCount(7) == 7 && safeBufCount(16) == 16 &&
+    morton2DHost(0, 0) == 0 && morton2DHost(1, 0) == 1 && morton2DHost(0, 1) == 2 &&
+    morton2DHost(3, 3) == 15 && morton2DHost(1024, 1024) >= 0);
+  check("Contract device predicates",
+    !isMetal(Cpu) && !isCuda(Cpu) && isMetal(Metal(0)) && isCuda(Cuda(0)));
+  let zeroBlockSf: SparseField2D GridCell = sparseField2D(Cpu, 2, 2, 0, 3);
+  check("Contract sparseGet2 blockSz<=0 div_by_zero guard",
+    approxEq(sparseGet2(zeroBlockSf, 0, 0, 0), 0.0, 1.0e-5));
 
-    printLn("Stats: traces=" + intToStr(totalTraceCount()) + ", compiles=" + intToStr(totalCompileCount()) + ", cacheHits=" + intToStr(totalCacheHits()));
-    if (cellGet(gFailed) > 0) {
-        printLn("FAILED: " + intToStr(cellGet(gFailed)) + " check(s)");
-        sys.proc.exit(1)
-    } else {
-        printLn("ALL PASSED!")
-    }
+  printLn("Stats: traces=" + intToStr(totalTraceCount()) + ", compiles=" + intToStr(totalCompileCount()) + ", cacheHits=" + intToStr(totalCacheHits()));
+  if (cellGet(gFailed) > 0) {
+    printLn("FAILED: " + intToStr(cellGet(gFailed)) + " check(s)");
+    sys.proc.exit(1)
+  } else {
+    printLn("ALL PASSED!")
+  }
 }

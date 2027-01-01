@@ -29,279 +29,279 @@ extern "objc_msgSend" def msg3_v_spi64i64(obj: Ptr, sel: Ptr, a: local Ptr, b: I
 extern "objc_msgSend" def msg2_v_spsp(obj: Ptr, sel: Ptr, a: local Ptr, b: local Ptr): Void
 
 data MetalCtx {
-    device: Ptr,
-    queue: Ptr,
-    objcReleaseFn: Option Ptr,
-    pendingCmd: Cell (Option Ptr),
-    keepAlive: Cell (Vec ForeignPtr),
-    inFlightBatches: Cell (Vec (Ptr, Vec ForeignPtr)),
+  device: Ptr,
+  queue: Ptr,
+  objcReleaseFn: Option Ptr,
+  pendingCmd: Cell (Option Ptr),
+  keepAlive: Cell (Vec ForeignPtr),
+  inFlightBatches: Cell (Vec (Ptr, Vec ForeignPtr)),
 }
 
 def gMetalCtx: Cell (Option MetalCtx) = cellNew(None)
 def gMetalInited: Cell Bool = cellNew(false)
 
 def nsString(s: String): Ptr =
-    msg1_str(c_objc_class("NSString"), c_sel("stringWithUTF8String:"), s)
+  msg1_str(c_objc_class("NSString"), c_sel("stringWithUTF8String:"), s)
 
 def getMetalCtx(): Option MetalCtx =
-    if (cellGet(gMetalInited)) cellGet(gMetalCtx)
-    else {
-        cellSet(gMetalInited, true);
-        let pool = c_pool_push();
-        match c_mtl_default_device() {
-            None -> {
-                c_pool_pop(pool);
-                None
-            },
-            Some(dev) -> {
-                let queue = msg0(dev, c_sel("newCommandQueue"));
-                let relFn = dlSymDefault("objc_release");
-                let ctx = MetalCtx {
-                    device: dev,
-                    queue: queue,
-                    objcReleaseFn: relFn,
-                    pendingCmd: cellNew(None),
-                    keepAlive: cellNew(vecNew()),
-                    inFlightBatches: cellNew(vecNew()),
-                };
-                cellSet(gMetalCtx, Some(ctx));
-                c_pool_pop(pool);
-                Some(ctx)
-            },
-        }
+  if (cellGet(gMetalInited)) cellGet(gMetalCtx)
+  else {
+    cellSet(gMetalInited, true);
+    let pool = c_pool_push();
+    match c_mtl_default_device() {
+      None -> {
+        c_pool_pop(pool);
+        None
+      },
+      Some(dev) -> {
+        let queue = msg0(dev, c_sel("newCommandQueue"));
+        let relFn = dlSymDefault("objc_release");
+        let ctx = MetalCtx {
+          device: dev,
+          queue: queue,
+          objcReleaseFn: relFn,
+          pendingCmd: cellNew(None),
+          keepAlive: cellNew(vecNew()),
+          inFlightBatches: cellNew(vecNew()),
+        };
+        cellSet(gMetalCtx, Some(ctx));
+        c_pool_pop(pool);
+        Some(ctx)
+      },
     }
+  }
 
 pub def metalAvailable(): Bool = match getMetalCtx() {
-    Some(_) -> true,
-    None -> false,
+  Some(_) -> true,
+  None -> false,
 }
 
 // Expose raw MTLDevice / MTLCommandQueue handles so sibling libraries (e.g. tensor.sdr)
 // can share a single FIFO Metal command queue without CPU sync stalls.
 pub def metalRawDevice(): Option Ptr = match getMetalCtx() {
-    Some(ctx) -> Some(ctx.device),
-    None -> None,
+  Some(ctx) -> Some(ctx.device),
+  None -> None,
 }
 
 pub def metalRawQueue(): Option Ptr = match getMetalCtx() {
-    Some(ctx) -> Some(ctx.queue),
-    None -> None,
+  Some(ctx) -> Some(ctx.queue),
+  None -> None,
 }
 
 pub def metalAdoptQueue(dev: Ptr, queue: Ptr): Void = {
-    metalSync();
-    let relFn = dlSymDefault("objc_release");
-    let _ = msg0(dev, c_sel("retain"));
-    let _ = msg0(queue, c_sel("retain"));
-    let ctx = MetalCtx {
-        device: dev,
-        queue: queue,
-        objcReleaseFn: relFn,
-        pendingCmd: cellNew(None),
-        keepAlive: cellNew(vecNew()),
-        inFlightBatches: cellNew(vecNew()),
-    };
-    cellSet(gMetalInited, true);
-    cellSet(gMetalCtx, Some(ctx))
+  metalSync();
+  let relFn = dlSymDefault("objc_release");
+  let _ = msg0(dev, c_sel("retain"));
+  let _ = msg0(queue, c_sel("retain"));
+  let ctx = MetalCtx {
+    device: dev,
+    queue: queue,
+    objcReleaseFn: relFn,
+    pendingCmd: cellNew(None),
+    keepAlive: cellNew(vecNew()),
+    inFlightBatches: cellNew(vecNew()),
+  };
+  cellSet(gMetalInited, true);
+  cellSet(gMetalCtx, Some(ctx))
 }
 
 def reclaimCompletedBatches(ctx: MetalCtx): Void = {
-    let batches = cellGet(ctx.inFlightBatches);
-    let n = vecLen(batches);
-    if (n == 0) ()
-    else {
-        let selStatus = c_sel("status");
-        let selRelease = c_sel("release");
-        let remaining: Vec (Ptr, Vec ForeignPtr) = vecNew();
-        let i = cellNew(0);
-        let reclaimed = cellNew(false);
-        while (cellGet(i) < n) {
-            match vecGet(batches, cellGet(i)) {
-                Some((cb, owners)) -> {
-                    // MTLCommandBufferStatusCompleted == 4, MTLCommandBufferStatusError == 5
-                    if (msg0_i64(cb, selStatus) >= intToI64(4)) {
-                        msg0_v(cb, selRelease);
-                        cellSet(reclaimed, true)
-                    } else {
-                        vecPush(remaining, (cb, owners))
-                    }
-                },
-                None -> (),
-            };
-            cellSet(i, cellGet(i) + 1)
-        };
-        if (cellGet(reclaimed)) cellSet(ctx.inFlightBatches, remaining) else ()
-    }
+  let batches = cellGet(ctx.inFlightBatches);
+  let n = vecLen(batches);
+  if (n == 0) ()
+  else {
+    let selStatus = c_sel("status");
+    let selRelease = c_sel("release");
+    let remaining: Vec (Ptr, Vec ForeignPtr) = vecNew();
+    let i = cellNew(0);
+    let reclaimed = cellNew(false);
+    while (cellGet(i) < n) {
+      match vecGet(batches, cellGet(i)) {
+        Some((cb, owners)) -> {
+          // MTLCommandBufferStatusCompleted == 4, MTLCommandBufferStatusError == 5
+          if (msg0_i64(cb, selStatus) >= intToI64(4)) {
+            msg0_v(cb, selRelease);
+            cellSet(reclaimed, true)
+          } else {
+            vecPush(remaining, (cb, owners))
+          }
+        },
+        None -> (),
+      };
+      cellSet(i, cellGet(i) + 1)
+    };
+    if (cellGet(reclaimed)) cellSet(ctx.inFlightBatches, remaining) else ()
+  }
 }
 
 // Commit any pending Metal command buffer without blocking CPU (enables strict FIFO ordering
 // across libraries sharing the same MTLCommandQueue), reclaiming completed batches' buffer owners.
 pub def metalFlush(): Void = match getMetalCtx() {
-    None -> (),
-    Some(ctx) -> {
-        let pool = c_pool_push();
-        reclaimCompletedBatches(ctx);
-        match cellGet(ctx.pendingCmd) {
-            None -> (),
-            Some(cb) -> {
-                msg0_v(cb, c_sel("commit"));
-                cellSet(ctx.pendingCmd, None);
-                let batchOwners = cellGet(ctx.keepAlive);
-                cellSet(ctx.keepAlive, vecNew());
-                vecPush(cellGet(ctx.inFlightBatches), (cb, batchOwners))
-            },
-        };
-        c_pool_pop(pool)
-    },
+  None -> (),
+  Some(ctx) -> {
+    let pool = c_pool_push();
+    reclaimCompletedBatches(ctx);
+    match cellGet(ctx.pendingCmd) {
+      None -> (),
+      Some(cb) -> {
+        msg0_v(cb, c_sel("commit"));
+        cellSet(ctx.pendingCmd, None);
+        let batchOwners = cellGet(ctx.keepAlive);
+        cellSet(ctx.keepAlive, vecNew());
+        vecPush(cellGet(ctx.inFlightBatches), (cb, batchOwners))
+      },
+    };
+    c_pool_pop(pool)
+  },
 }
 
 pub def metalReleasePipeline(pso: Ptr): Void =
-    msg0_v(pso, c_sel("release"))
+  msg0_v(pso, c_sel("release"))
 
 def ensureCmdBuf(ctx: MetalCtx): Ptr = match cellGet(ctx.pendingCmd) {
-    Some(cb) -> cb,
-    None -> {
-        let cb = msg0(ctx.queue, c_sel("commandBuffer"));
-        let _ = msg0(cb, c_sel("retain"));
-        cellSet(ctx.pendingCmd, Some(cb));
-        cb
-    },
+  Some(cb) -> cb,
+  None -> {
+    let cb = msg0(ctx.queue, c_sel("commandBuffer"));
+    let _ = msg0(cb, c_sel("retain"));
+    cellSet(ctx.pendingCmd, Some(cb));
+    cb
+  },
 }
 
 pub def metalSync(): Void = match getMetalCtx() {
-    None -> (),
-    Some(ctx) -> {
-        metalFlush();
-        let batches = cellGet(ctx.inFlightBatches);
-        let n = vecLen(batches);
-        if (n > 0) {
-            let pool = c_pool_push();
-            match vecGet(batches, n - 1) {
-                Some((lastCb, _)) -> msg0_v(lastCb, c_sel("waitUntilCompleted")),
-                None -> (),
-            };
-            let selRelease = c_sel("release");
-            let i = cellNew(0);
-            while (cellGet(i) < n) {
-                match vecGet(batches, cellGet(i)) {
-                    Some((cb, _)) -> msg0_v(cb, selRelease),
-                    None -> (),
-                };
-                cellSet(i, cellGet(i) + 1)
-            };
-            cellSet(ctx.inFlightBatches, vecNew());
-            c_pool_pop(pool)
-        } else ()
-    },
+  None -> (),
+  Some(ctx) -> {
+    metalFlush();
+    let batches = cellGet(ctx.inFlightBatches);
+    let n = vecLen(batches);
+    if (n > 0) {
+      let pool = c_pool_push();
+      match vecGet(batches, n - 1) {
+        Some((lastCb, _)) -> msg0_v(lastCb, c_sel("waitUntilCompleted")),
+        None -> (),
+      };
+      let selRelease = c_sel("release");
+      let i = cellNew(0);
+      while (cellGet(i) < n) {
+        match vecGet(batches, cellGet(i)) {
+          Some((cb, _)) -> msg0_v(cb, selRelease),
+          None -> (),
+        };
+        cellSet(i, cellGet(i) + 1)
+      };
+      cellSet(ctx.inFlightBatches, vecNew());
+      c_pool_pop(pool)
+    } else ()
+  },
 }
 
 // Number of currently in-flight committed Metal command batches (for diagnostics/tests).
 pub def metalInFlightBatchCount(): Int = match getMetalCtx() {
-    None -> 0,
-    Some(ctx) -> vecLen(cellGet(ctx.inFlightBatches)),
+  None -> 0,
+  Some(ctx) -> vecLen(cellGet(ctx.inFlightBatches)),
 }
 
 pub def metalAllocShared(nbytes: Int64): (ForeignPtr, Option ForeignPtr) = match getMetalCtx() {
-    None -> (foreignPtrAlloc(if (nbytes > intToI64(0)) nbytes else intToI64(4)), None),
-    Some(ctx) -> {
-        let sz = if (nbytes > intToI64(0)) nbytes else intToI64(64);
-        let mtlBuf = msg2_i64(ctx.device, c_sel("newBufferWithLength:options:"), sz, intToI64(0));
-        let contentsPtr = msg0(mtlBuf, c_sel("contents"));
-        let gpuOwner = match ctx.objcReleaseFn {
-            Some(rel) -> foreignPtrNew(mtlBuf, rel, sz),
-            None -> foreignPtrBorrowed(mtlBuf),
-        };
-        let cpuView = foreignPtrBorrowed(contentsPtr);
-        (cpuView, Some(gpuOwner))
-    },
+  None -> (foreignPtrAlloc(if (nbytes > intToI64(0)) nbytes else intToI64(4)), None),
+  Some(ctx) -> {
+    let sz = if (nbytes > intToI64(0)) nbytes else intToI64(64);
+    let mtlBuf = msg2_i64(ctx.device, c_sel("newBufferWithLength:options:"), sz, intToI64(0));
+    let contentsPtr = msg0(mtlBuf, c_sel("contents"));
+    let gpuOwner = match ctx.objcReleaseFn {
+      Some(rel) -> foreignPtrNew(mtlBuf, rel, sz),
+      None -> foreignPtrBorrowed(mtlBuf),
+    };
+    let cpuView = foreignPtrBorrowed(contentsPtr);
+    (cpuView, Some(gpuOwner))
+  },
 }
 
 def unwrapGpuBuf(ctx: MetalCtx, gpuOpt: Option ForeignPtr): Option Ptr = match gpuOpt {
-    Some(fp) -> {
-        vecPush(cellGet(ctx.keepAlive), fp);
-        Some(c_fp_raw(fp))
-    },
-    None -> None,
+  Some(fp) -> {
+    vecPush(cellGet(ctx.keepAlive), fp);
+    Some(c_fp_raw(fp))
+  },
+  None -> None,
 }
 
 pub def metalCompileKernel(src: String, fnName: String): Option Ptr = match getMetalCtx() {
-    None -> None,
-    Some(ctx) -> {
-        let pool = c_pool_push();
-        let srcNs = nsString(src);
-        let res = sys.ffi.withStack(8, (errSp) -> {
-            sys.ffi.writeI64Le(errSp, intToI64(0), intToI64(0));
-            match msg3_pop_opt(ctx.device, c_sel("newLibraryWithSource:options:error:"), srcNs, None, errSp) {
-                None -> {
-                    let errI64 = sys.ffi.readI64Le(errSp, intToI64(0));
-                    if (errI64 != intToI64(0)) {
-                        printLn("[kernel.metal] MSL compilation failed for " + fnName)
-                    } else ();
-                    None
-                },
-                Some(lib) -> match msg1_p_opt(lib, c_sel("newFunctionWithName:"), nsString(fnName)) {
-                    None -> {
-                        msg0_v(lib, c_sel("release"));
-                        printLn("[kernel.metal] MSL function not found: " + fnName);
-                        None
-                    },
-                    Some(fnObj) -> {
-                        let pso = msg2_po_opt(ctx.device, c_sel("newComputePipelineStateWithFunction:error:"), fnObj, None);
-                        msg0_v(fnObj, c_sel("release"));
-                        msg0_v(lib, c_sel("release"));
-                        pso
-                    },
-                },
-            }
-        });
-        c_pool_pop(pool);
-        res
-    },
+  None -> None,
+  Some(ctx) -> {
+    let pool = c_pool_push();
+    let srcNs = nsString(src);
+    let res = sys.ffi.withStack(8, (errSp) -> {
+      sys.ffi.writeI64Le(errSp, intToI64(0), intToI64(0));
+      match msg3_pop_opt(ctx.device, c_sel("newLibraryWithSource:options:error:"), srcNs, None, errSp) {
+        None -> {
+          let errI64 = sys.ffi.readI64Le(errSp, intToI64(0));
+          if (errI64 != intToI64(0)) {
+            printLn("[kernel.metal] MSL compilation failed for " + fnName)
+          } else ();
+          None
+        },
+        Some(lib) -> match msg1_p_opt(lib, c_sel("newFunctionWithName:"), nsString(fnName)) {
+          None -> {
+            msg0_v(lib, c_sel("release"));
+            printLn("[kernel.metal] MSL function not found: " + fnName);
+            None
+          },
+          Some(fnObj) -> {
+            let pso = msg2_po_opt(ctx.device, c_sel("newComputePipelineStateWithFunction:error:"), fnObj, None);
+            msg0_v(fnObj, c_sel("release"));
+            msg0_v(lib, c_sel("release"));
+            pso
+          },
+        },
+      }
+    });
+    c_pool_pop(pool);
+    res
+  },
 }
 
 // Compile an MSL kernel and wrap the returned MTLComputePipelineState in a GC-managed ForeignPtr
 // so cache eviction never invalidates still-live `CompiledKernel` handles.
 pub def metalCompileKernelOwned(src: String, fnName: String): Option (Ptr, ForeignPtr) = match getMetalCtx() {
+  None -> None,
+  Some(ctx) -> match metalCompileKernel(src, fnName) {
     None -> None,
-    Some(ctx) -> match metalCompileKernel(src, fnName) {
-        None -> None,
-        Some(pso) -> {
-            let owner = match ctx.objcReleaseFn {
-                Some(rel) -> foreignPtrNew(pso, rel, intToI64(1)),
-                None -> foreignPtrBorrowed(pso),
-            };
-            Some((pso, owner))
-        },
+    Some(pso) -> {
+      let owner = match ctx.objcReleaseFn {
+        Some(rel) -> foreignPtrNew(pso, rel, intToI64(1)),
+        None -> foreignPtrBorrowed(pso),
+      };
+      Some((pso, owner))
     },
+  },
 }
 
 def dispatchThreads1d(enc: Ptr, totalThreads: Int, tgSize: Int): Void = {
-    let tg = if (totalThreads < tgSize) (if (totalThreads > 0) totalThreads else 1) else tgSize;
-    sys.ffi.withStack(24, (gridSz) ->
-        sys.ffi.withStack(24, (tgSz) -> {
-            sys.ffi.writeI64Le(gridSz, intToI64(0), intToI64(totalThreads));
-            sys.ffi.writeI64Le(gridSz, intToI64(8), intToI64(1));
-            sys.ffi.writeI64Le(gridSz, intToI64(16), intToI64(1));
-            sys.ffi.writeI64Le(tgSz, intToI64(0), intToI64(tg));
-            sys.ffi.writeI64Le(tgSz, intToI64(8), intToI64(1));
-            sys.ffi.writeI64Le(tgSz, intToI64(16), intToI64(1));
-            msg2_v_spsp(enc, c_sel("dispatchThreads:threadsPerThreadgroup:"), gridSz, tgSz)
-        })
-    )
+  let tg = if (totalThreads < tgSize) (if (totalThreads > 0) totalThreads else 1) else tgSize;
+  sys.ffi.withStack(24, (gridSz) ->
+    sys.ffi.withStack(24, (tgSz) -> {
+      sys.ffi.writeI64Le(gridSz, intToI64(0), intToI64(totalThreads));
+      sys.ffi.writeI64Le(gridSz, intToI64(8), intToI64(1));
+      sys.ffi.writeI64Le(gridSz, intToI64(16), intToI64(1));
+      sys.ffi.writeI64Le(tgSz, intToI64(0), intToI64(tg));
+      sys.ffi.writeI64Le(tgSz, intToI64(8), intToI64(1));
+      sys.ffi.writeI64Le(tgSz, intToI64(16), intToI64(1));
+      msg2_v_spsp(enc, c_sel("dispatchThreads:threadsPerThreadgroup:"), gridSz, tgSz)
+    })
+  )
 }
 
 def dispatchGroups2d(enc: Ptr, nGroupsX: Int, nGroupsY: Int, tgSize: Int): Void =
-    sys.ffi.withStack(24, (gridSz) ->
-        sys.ffi.withStack(24, (tgSz) -> {
-            sys.ffi.writeI64Le(gridSz, intToI64(0), intToI64(safeBufCount(nGroupsX)));
-            sys.ffi.writeI64Le(gridSz, intToI64(8), intToI64(safeBufCount(nGroupsY)));
-            sys.ffi.writeI64Le(gridSz, intToI64(16), intToI64(1));
-            sys.ffi.writeI64Le(tgSz, intToI64(0), intToI64(tgSize));
-            sys.ffi.writeI64Le(tgSz, intToI64(8), intToI64(1));
-            sys.ffi.writeI64Le(tgSz, intToI64(16), intToI64(1));
-            msg2_v_spsp(enc, c_sel("dispatchThreadgroups:threadsPerThreadgroup:"), gridSz, tgSz)
-        })
-    )
+  sys.ffi.withStack(24, (gridSz) ->
+    sys.ffi.withStack(24, (tgSz) -> {
+      sys.ffi.writeI64Le(gridSz, intToI64(0), intToI64(safeBufCount(nGroupsX)));
+      sys.ffi.writeI64Le(gridSz, intToI64(8), intToI64(safeBufCount(nGroupsY)));
+      sys.ffi.writeI64Le(gridSz, intToI64(16), intToI64(1));
+      sys.ffi.writeI64Le(tgSz, intToI64(0), intToI64(tgSize));
+      sys.ffi.writeI64Le(tgSz, intToI64(8), intToI64(1));
+      sys.ffi.writeI64Le(tgSz, intToI64(16), intToI64(1));
+      msg2_v_spsp(enc, c_sel("dispatchThreadgroups:threadsPerThreadgroup:"), gridSz, tgSz)
+    })
+  )
 
 // Dispatch a compiled Metal compute kernel.
 // Buffer layout expected by generated MSL:
@@ -309,64 +309,64 @@ def dispatchGroups2d(enc: Ptr, nGroupsX: Int, nGroupsY: Int, tgSize: Int): Void 
 //   buffer(nBufs):        constant uint* sc    (lossless 32-bit uniform bits for f32/i32)
 //   buffer(nBufs + 1):    constant int* dims   (gridX, blockSize, gridY, 1)
 pub def metalDispatch(
-    pso: Ptr,
-    gpuBufs: Vec (Option ForeignPtr),
-    scalarBits: Vec Int,
-    gridX: Int,
-    gridY: Int,
-    blockSize: Int,
-    byGroups: Bool
+  pso: Ptr,
+  gpuBufs: Vec (Option ForeignPtr),
+  scalarBits: Vec Int,
+  gridX: Int,
+  gridY: Int,
+  blockSize: Int,
+  byGroups: Bool
 ): Void = match getMetalCtx() {
-    None -> (),
-    Some(ctx) -> if (gridX <= 0 || gridY <= 0 || blockSize <= 0) () else {
-        let pool = c_pool_push();
-        let cb = ensureCmdBuf(ctx);
-        let enc = msg0(cb, c_sel("computeCommandEncoder"));
-        msg1_v_p(enc, c_sel("setComputePipelineState:"), pso);
-        let selBuf = c_sel("setBuffer:offset:atIndex:");
-        let selBytes = c_sel("setBytes:length:atIndex:");
+  None -> (),
+  Some(ctx) -> if (gridX <= 0 || gridY <= 0 || blockSize <= 0) () else {
+    let pool = c_pool_push();
+    let cb = ensureCmdBuf(ctx);
+    let enc = msg0(cb, c_sel("computeCommandEncoder"));
+    msg1_v_p(enc, c_sel("setComputePipelineState:"), pso);
+    let selBuf = c_sel("setBuffer:offset:atIndex:");
+    let selBytes = c_sel("setBytes:length:atIndex:");
 
-        let nBufs = vecLen(gpuBufs);
-        let bi = cellNew(0);
-        while (cellGet(bi) < nBufs) {
-            let idx = cellGet(bi);
-            match vecGet(gpuBufs, idx) {
-                Some(gOpt) -> msg3_v_pi64i64(enc, selBuf, unwrapGpuBuf(ctx, gOpt), intToI64(0), intToI64(idx)),
-                None -> (),
-            };
-            cellSet(bi, idx + 1)
-        };
+    let nBufs = vecLen(gpuBufs);
+    let bi = cellNew(0);
+    while (cellGet(bi) < nBufs) {
+      let idx = cellGet(bi);
+      match vecGet(gpuBufs, idx) {
+        Some(gOpt) -> msg3_v_pi64i64(enc, selBuf, unwrapGpuBuf(ctx, gOpt), intToI64(0), intToI64(idx)),
+        None -> (),
+      };
+      cellSet(bi, idx + 1)
+    };
 
-        let nSc = vecLen(scalarBits);
-        let scBytes = safeBufCount(nSc) * 4;
-        sys.ffi.withStack(scBytes, (scSp) -> {
-            if (nSc == 0) sys.ffi.writeI32Le(scSp, 0, 0)
-            else {
-                let si = cellNew(0);
-                while (cellGet(si) < nSc) {
-                    let idx = cellGet(si);
-                    match vecGet(scalarBits, idx) {
-                        Some(bits) -> sys.ffi.writeI32Le(scSp, idx * 4, bits),
-                        None -> (),
-                    };
-                    cellSet(si, idx + 1)
-                }
-            };
-            msg3_v_spi64i64(enc, selBytes, scSp, intToI64(scBytes), intToI64(nBufs))
-        });
+    let nSc = vecLen(scalarBits);
+    let scBytes = safeBufCount(nSc) * 4;
+    sys.ffi.withStack(scBytes, (scSp) -> {
+      if (nSc == 0) sys.ffi.writeI32Le(scSp, 0, 0)
+      else {
+        let si = cellNew(0);
+        while (cellGet(si) < nSc) {
+          let idx = cellGet(si);
+          match vecGet(scalarBits, idx) {
+            Some(bits) -> sys.ffi.writeI32Le(scSp, idx * 4, bits),
+            None -> (),
+          };
+          cellSet(si, idx + 1)
+        }
+      };
+      msg3_v_spi64i64(enc, selBytes, scSp, intToI64(scBytes), intToI64(nBufs))
+    });
 
-        sys.ffi.withStack(16, (dimSp) -> {
-            sys.ffi.writeI32Le(dimSp, 0, gridX);
-            sys.ffi.writeI32Le(dimSp, 4, blockSize);
-            sys.ffi.writeI32Le(dimSp, 8, gridY);
-            sys.ffi.writeI32Le(dimSp, 12, 1);
-            msg3_v_spi64i64(enc, selBytes, dimSp, intToI64(16), intToI64(nBufs + 1))
-        });
+    sys.ffi.withStack(16, (dimSp) -> {
+      sys.ffi.writeI32Le(dimSp, 0, gridX);
+      sys.ffi.writeI32Le(dimSp, 4, blockSize);
+      sys.ffi.writeI32Le(dimSp, 8, gridY);
+      sys.ffi.writeI32Le(dimSp, 12, 1);
+      msg3_v_spi64i64(enc, selBytes, dimSp, intToI64(16), intToI64(nBufs + 1))
+    });
 
-        if (byGroups) dispatchGroups2d(enc, gridX, gridY, blockSize)
-        else dispatchThreads1d(enc, gridX, blockSize);
+    if (byGroups) dispatchGroups2d(enc, gridX, gridY, blockSize)
+    else dispatchThreads1d(enc, gridX, blockSize);
 
-        msg0_v(enc, c_sel("endEncoding"));
-        c_pool_pop(pool)
-    },
+    msg0_v(enc, c_sel("endEncoding"));
+    c_pool_pop(pool)
+  },
 }

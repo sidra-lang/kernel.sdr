@@ -12,25 +12,25 @@ use std.generic.{Unit, Prod, Field as GenField, Ctor as GenCtor}
 use std.option.{Option, Some, None}
 use std.vec.{Vec, vecPush}
 use kernel.device.{
-    Device, RawBuf, rawBufNew, rawBufNew16, rawBufFromExternal, rawBufFromExternalCuda, rawBufZero,
-    rawBufGetF32, rawBufSetF32, rawBufGetI32, rawBufSetI32, rawBufGetU16, rawBufSetU16,
-    floatToF16Bits, f16BitsToFloat, floatToBf16Bits, bf16BitsToFloat
+  Device, RawBuf, rawBufNew, rawBufNew16, rawBufFromExternal, rawBufFromExternalCuda, rawBufZero,
+  rawBufGetF32, rawBufSetF32, rawBufGetI32, rawBufSetI32, rawBufGetU16, rawBufSetU16,
+  floatToF16Bits, f16BitsToFloat, floatToBf16Bits, bf16BitsToFloat
 }
 use kernel.ir.{KBuilder, ScalarTy, TyF32, TyI32, TyF16, TyBF16, activeBuilder, allocBufSlot}
 use kernel.edsl.{
-    ExprF, ExprI, i32, bitAnd, bitOr, shlI,
-    KRead, KWrite,
-    bufReadF, bufWriteF, bufAtomicAddF, bufReadI, bufWriteI, bufAtomicAddI, bufAtomicOrI,
-    bufAtomicLoadF, bufAtomicStoreF, bufAtomicLoadI, bufAtomicStoreI, bufAtomicMinI, bufAtomicMaxI,
-    bufAtomicFetchAddI, bufAtomicFetchMinI, bufAtomicFetchMaxI, bufAtomicFetchOrI, bufAtomicCasI,
-    bufReadF16, bufWriteF16, bufReadBF16, bufWriteBF16
+  ExprF, ExprI, i32, bitAnd, bitOr, shlI,
+  KRead, KWrite,
+  bufReadF, bufWriteF, bufAtomicAddF, bufReadI, bufWriteI, bufAtomicAddI, bufAtomicOrI,
+  bufAtomicLoadF, bufAtomicStoreF, bufAtomicLoadI, bufAtomicStoreI, bufAtomicMinI, bufAtomicMaxI,
+  bufAtomicFetchAddI, bufAtomicFetchMinI, bufAtomicFetchMaxI, bufAtomicFetchOrI, bufAtomicCasI,
+  bufReadF16, bufWriteF16, bufReadBF16, bufWriteBF16
 }
 use kernel.linalg.{Vec2, Vec3, Vec4, Mat2, Mat3, vec2, vec3, vec4, mat2, mat3}
 
 pub data LayoutKind {
-    SoA,    // Structure of Arrays: channel `ch` is contiguous [ch * count + elemIdx]
-    AoS,    // Array of Structures: element `elemIdx` channels are interleaved [elemIdx * numCh + ch]
-    Morton, // 2D Z-order curve: [morton2D(x, y) * numCh + ch] for 2D grids
+  SoA, // Structure of Arrays: channel `ch` is contiguous [ch * count + elemIdx]
+  AoS, // Array of Structures: element `elemIdx` channels are interleaved [elemIdx * numCh + ch]
+  Morton, // 2D Z-order curve: [morton2D(x, y) * numCh + ch] for 2D grids
 } : Eq
 
 // ============================================================================
@@ -38,156 +38,156 @@ pub data LayoutKind {
 // ============================================================================
 
 verified def part1By1Host(n0: Int): Int
-    ensures r -> (r & 0x55555555) == r && r >= 0 && ((0 <= n0 && n0 < 32768) ==> r < 0x40000000)
+  ensures r -> (r & 0x55555555) == r && r >= 0 && ((0 <= n0 && n0 < 32768) ==> r < 0x40000000)
 = {
-    let n1 = (n0 | (n0 << 8)) & 0x00FF00FF;
-    let n2 = (n1 | (n1 << 4)) & 0x0F0F0F0F;
-    let n3 = (n2 | (n2 << 2)) & 0x33333333;
-    (n3 | (n3 << 1)) & 0x55555555
+  let n1 = (n0 | (n0 << 8)) & 0x00FF00FF;
+  let n2 = (n1 | (n1 << 4)) & 0x0F0F0F0F;
+  let n3 = (n2 | (n2 << 2)) & 0x33333333;
+  (n3 | (n3 << 1)) & 0x55555555
 }
 
 pub verified def morton2DHost(x: Int, y: Int): Int
-    ensures r -> ((0 <= x && x < 32768 && 0 <= y && y < 32768) ==> r >= 0)
+  ensures r -> ((0 <= x && x < 32768 && 0 <= y && y < 32768) ==> r >= 0)
 =
-    part1By1Host(x) | (part1By1Host(y) << 1)
+  part1By1Host(x) | (part1By1Host(y) << 1)
 
 verified def part1By1Edsl(n0: ExprI): ExprI = {
-    let n1 = bitAnd(bitOr(n0, shlI(n0, i32(8))), i32(0x00FF00FF));
-    let n2 = bitAnd(bitOr(n1, shlI(n1, i32(4))), i32(0x0F0F0F0F));
-    let n3 = bitAnd(bitOr(n2, shlI(n2, i32(2))), i32(0x33333333));
-    bitAnd(bitOr(n3, shlI(n3, i32(1))), i32(0x55555555))
+  let n1 = bitAnd(bitOr(n0, shlI(n0, i32(8))), i32(0x00FF00FF));
+  let n2 = bitAnd(bitOr(n1, shlI(n1, i32(4))), i32(0x0F0F0F0F));
+  let n3 = bitAnd(bitOr(n2, shlI(n2, i32(2))), i32(0x33333333));
+  bitAnd(bitOr(n3, shlI(n3, i32(1))), i32(0x55555555))
 }
 
 pub verified def morton2DEdsl(x: ExprI, y: ExprI): ExprI =
-    bitOr(part1By1Edsl(x), shlI(part1By1Edsl(y), i32(1)))
+  bitOr(part1By1Edsl(x), shlI(part1By1Edsl(y), i32(1)))
 
 // ============================================================================
 // Generic `FieldElem` Concept (eliminates magic channel indices!)
 // ============================================================================
 
 pub concept FieldElem a {
-    def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): a,
-    def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, val: a): Void
+  def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): a,
+  def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, val: a): Void
 }
 
 instance FieldElem ExprF {
-    def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): ExprF = {
-        let c = cellGet(ch);
-        cellSet(ch, c + 1);
-        loadCh(c)
-    }
-    def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, val: ExprF): Void = {
-        let c = cellGet(ch);
-        cellSet(ch, c + 1);
-        storeCh(c, val)
-    }
+  def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): ExprF = {
+    let c = cellGet(ch);
+    cellSet(ch, c + 1);
+    loadCh(c)
+  }
+  def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, val: ExprF): Void = {
+    let c = cellGet(ch);
+    cellSet(ch, c + 1);
+    storeCh(c, val)
+  }
 }
 
 instance FieldElem Vec2 {
-    def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): Vec2 = {
-        let x = elemRead(loadCh, ch);
-        let y = elemRead(loadCh, ch);
-        vec2(x, y)
-    }
-    def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, val: Vec2): Void = {
-        elemWrite(storeCh, ch, val.x);
-        elemWrite(storeCh, ch, val.y)
-    }
+  def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): Vec2 = {
+    let x = elemRead(loadCh, ch);
+    let y = elemRead(loadCh, ch);
+    vec2(x, y)
+  }
+  def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, val: Vec2): Void = {
+    elemWrite(storeCh, ch, val.x);
+    elemWrite(storeCh, ch, val.y)
+  }
 }
 
 instance FieldElem Mat2 {
-    def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): Mat2 = {
-        let m00 = elemRead(loadCh, ch);
-        let m01 = elemRead(loadCh, ch);
-        let m10 = elemRead(loadCh, ch);
-        let m11 = elemRead(loadCh, ch);
-        mat2(m00, m01, m10, m11)
-    }
-    def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, val: Mat2): Void = {
-        elemWrite(storeCh, ch, val.m00);
-        elemWrite(storeCh, ch, val.m01);
-        elemWrite(storeCh, ch, val.m10);
-        elemWrite(storeCh, ch, val.m11)
-    }
+  def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): Mat2 = {
+    let m00 = elemRead(loadCh, ch);
+    let m01 = elemRead(loadCh, ch);
+    let m10 = elemRead(loadCh, ch);
+    let m11 = elemRead(loadCh, ch);
+    mat2(m00, m01, m10, m11)
+  }
+  def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, val: Mat2): Void = {
+    elemWrite(storeCh, ch, val.m00);
+    elemWrite(storeCh, ch, val.m01);
+    elemWrite(storeCh, ch, val.m10);
+    elemWrite(storeCh, ch, val.m11)
+  }
 }
 
 instance FieldElem Vec3 {
-    def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): Vec3 = {
-        let x = elemRead(loadCh, ch);
-        let y = elemRead(loadCh, ch);
-        let z = elemRead(loadCh, ch);
-        vec3(x, y, z)
-    }
-    def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, val: Vec3): Void = {
-        elemWrite(storeCh, ch, val.x);
-        elemWrite(storeCh, ch, val.y);
-        elemWrite(storeCh, ch, val.z)
-    }
+  def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): Vec3 = {
+    let x = elemRead(loadCh, ch);
+    let y = elemRead(loadCh, ch);
+    let z = elemRead(loadCh, ch);
+    vec3(x, y, z)
+  }
+  def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, val: Vec3): Void = {
+    elemWrite(storeCh, ch, val.x);
+    elemWrite(storeCh, ch, val.y);
+    elemWrite(storeCh, ch, val.z)
+  }
 }
 
 instance FieldElem Vec4 {
-    def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): Vec4 = {
-        let x = elemRead(loadCh, ch);
-        let y = elemRead(loadCh, ch);
-        let z = elemRead(loadCh, ch);
-        let w = elemRead(loadCh, ch);
-        vec4(x, y, z, w)
-    }
-    def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, val: Vec4): Void = {
-        elemWrite(storeCh, ch, val.x);
-        elemWrite(storeCh, ch, val.y);
-        elemWrite(storeCh, ch, val.z);
-        elemWrite(storeCh, ch, val.w)
-    }
+  def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): Vec4 = {
+    let x = elemRead(loadCh, ch);
+    let y = elemRead(loadCh, ch);
+    let z = elemRead(loadCh, ch);
+    let w = elemRead(loadCh, ch);
+    vec4(x, y, z, w)
+  }
+  def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, val: Vec4): Void = {
+    elemWrite(storeCh, ch, val.x);
+    elemWrite(storeCh, ch, val.y);
+    elemWrite(storeCh, ch, val.z);
+    elemWrite(storeCh, ch, val.w)
+  }
 }
 
 instance FieldElem Mat3 {
-    def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): Mat3 = {
-        let m00 = elemRead(loadCh, ch); let m01 = elemRead(loadCh, ch); let m02 = elemRead(loadCh, ch);
-        let m10 = elemRead(loadCh, ch); let m11 = elemRead(loadCh, ch); let m12 = elemRead(loadCh, ch);
-        let m20 = elemRead(loadCh, ch); let m21 = elemRead(loadCh, ch); let m22 = elemRead(loadCh, ch);
-        mat3(m00, m01, m02, m10, m11, m12, m20, m21, m22)
-    }
-    def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, val: Mat3): Void = {
-        elemWrite(storeCh, ch, val.m00); elemWrite(storeCh, ch, val.m01); elemWrite(storeCh, ch, val.m02);
-        elemWrite(storeCh, ch, val.m10); elemWrite(storeCh, ch, val.m11); elemWrite(storeCh, ch, val.m12);
-        elemWrite(storeCh, ch, val.m20); elemWrite(storeCh, ch, val.m21); elemWrite(storeCh, ch, val.m22)
-    }
+  def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): Mat3 = {
+    let m00 = elemRead(loadCh, ch); let m01 = elemRead(loadCh, ch); let m02 = elemRead(loadCh, ch);
+    let m10 = elemRead(loadCh, ch); let m11 = elemRead(loadCh, ch); let m12 = elemRead(loadCh, ch);
+    let m20 = elemRead(loadCh, ch); let m21 = elemRead(loadCh, ch); let m22 = elemRead(loadCh, ch);
+    mat3(m00, m01, m02, m10, m11, m12, m20, m21, m22)
+  }
+  def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, val: Mat3): Void = {
+    elemWrite(storeCh, ch, val.m00); elemWrite(storeCh, ch, val.m01); elemWrite(storeCh, ch, val.m02);
+    elemWrite(storeCh, ch, val.m10); elemWrite(storeCh, ch, val.m11); elemWrite(storeCh, ch, val.m12);
+    elemWrite(storeCh, ch, val.m20); elemWrite(storeCh, ch, val.m21); elemWrite(storeCh, ch, val.m22)
+  }
 }
 
 instance FieldElem Unit {
-    def elemRead(_: (Int) -> ExprF, _: Cell Int): Unit = Unit
-    def elemWrite(_: (Int, ExprF) -> Void, _: Cell Int, _: Unit): Void = ()
+  def elemRead(_: (Int) -> ExprF, _: Cell Int): Unit = Unit
+  def elemWrite(_: (Int, ExprF) -> Void, _: Cell Int, _: Unit): Void = ()
 }
 
 instance (FieldElem a) => FieldElem (GenField l a) {
-    def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): GenField l a =
-        GenField(elemRead(loadCh, ch))
-    def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, x: GenField l a): Void = match x {
-        GenField(v) -> elemWrite(storeCh, ch, v),
-    }
+  def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): GenField l a =
+    GenField(elemRead(loadCh, ch))
+  def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, x: GenField l a): Void = match x {
+    GenField(v) -> elemWrite(storeCh, ch, v),
+  }
 }
 
 instance (FieldElem a) => FieldElem (GenCtor l a) {
-    def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): GenCtor l a =
-        GenCtor(elemRead(loadCh, ch))
-    def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, x: GenCtor l a): Void = match x {
-        GenCtor(v) -> elemWrite(storeCh, ch, v),
-    }
+  def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): GenCtor l a =
+    GenCtor(elemRead(loadCh, ch))
+  def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, x: GenCtor l a): Void = match x {
+    GenCtor(v) -> elemWrite(storeCh, ch, v),
+  }
 }
 
 instance (FieldElem a, FieldElem b) => FieldElem (Prod a b) {
-    def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): Prod a b = {
-        let l = elemRead(loadCh, ch);
-        let r = elemRead(loadCh, ch);
-        Prod(l, r)
-    }
-    def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, x: Prod a b): Void = match x {
-        Prod(l, r) -> {
-            elemWrite(storeCh, ch, l);
-            elemWrite(storeCh, ch, r)
-        },
-    }
+  def elemRead(loadCh: (Int) -> ExprF, ch: Cell Int): Prod a b = {
+    let l = elemRead(loadCh, ch);
+    let r = elemRead(loadCh, ch);
+    Prod(l, r)
+  }
+  def elemWrite(storeCh: (Int, ExprF) -> Void, ch: Cell Int, x: Prod a b): Void = match x {
+    Prod(l, r) -> {
+      elemWrite(storeCh, ch, l);
+      elemWrite(storeCh, ch, r)
+    },
+  }
 }
 
 // ============================================================================
@@ -195,28 +195,28 @@ instance (FieldElem a, FieldElem b) => FieldElem (Prod a b) {
 // ============================================================================
 
 pub data FieldF {
-    buf: RawBuf,
-    dim0: Int,
-    dim1: Int,
+  buf: RawBuf,
+  dim0: Int,
+  dim1: Int,
 }
 
 pub def field1DF(dev: Device, n: Int): FieldF =
-    FieldF { buf: rawBufNew(dev, n), dim0: n, dim1: 1 }
+  FieldF { buf: rawBufNew(dev, n), dim0: n, dim1: 1 }
 
 pub def field2DF(dev: Device, nx: Int, ny: Int): FieldF =
-    FieldF { buf: rawBufNew(dev, nx * ny), dim0: nx, dim1: ny }
+  FieldF { buf: rawBufNew(dev, nx * ny), dim0: nx, dim1: ny }
 
 pub def field1DFFromExternal(dev: Device, n: Int, cpuPtr: ForeignPtr, gpuOwner: Option ForeignPtr): FieldF =
-    FieldF { buf: rawBufFromExternal(dev, n, cpuPtr, gpuOwner), dim0: n, dim1: 1 }
+  FieldF { buf: rawBufFromExternal(dev, n, cpuPtr, gpuOwner), dim0: n, dim1: 1 }
 
 pub def field2DFFromExternal(dev: Device, nx: Int, ny: Int, cpuPtr: ForeignPtr, gpuOwner: Option ForeignPtr): FieldF =
-    FieldF { buf: rawBufFromExternal(dev, nx * ny, cpuPtr, gpuOwner), dim0: nx, dim1: ny }
+  FieldF { buf: rawBufFromExternal(dev, nx * ny, cpuPtr, gpuOwner), dim0: nx, dim1: ny }
 
 pub def field1DFFromExternalCuda(devId: Int, n: Int, devPtrFp: ForeignPtr): FieldF =
-    FieldF { buf: rawBufFromExternalCuda(devId, n, 4, devPtrFp), dim0: n, dim1: 1 }
+  FieldF { buf: rawBufFromExternalCuda(devId, n, 4, devPtrFp), dim0: n, dim1: 1 }
 
 pub def field2DFFromExternalCuda(devId: Int, nx: Int, ny: Int, devPtrFp: ForeignPtr): FieldF =
-    FieldF { buf: rawBufFromExternalCuda(devId, nx * ny, 4, devPtrFp), dim0: nx, dim1: ny }
+  FieldF { buf: rawBufFromExternalCuda(devId, nx * ny, 4, devPtrFp), dim0: nx, dim1: ny }
 
 pub def fieldZeroF(f: FieldF): Void = rawBufZero(f.buf)
 pub def fieldGet1F(f: FieldF, i: Int): Float = rawBufGetF32(f.buf, i)
@@ -225,13 +225,13 @@ pub def fieldGet2F(f: FieldF, x: Int, y: Int): Float = rawBufGetF32(f.buf, x * f
 pub def fieldSet2F(f: FieldF, x: Int, y: Int, v: Float): Void = rawBufSetF32(f.buf, x * f.dim1 + y, v)
 
 pub data FieldI {
-    buf: RawBuf,
-    dim0: Int,
-    dim1: Int,
+  buf: RawBuf,
+  dim0: Int,
+  dim1: Int,
 }
 
 pub def field1DI(dev: Device, n: Int): FieldI =
-    FieldI { buf: rawBufNew(dev, n), dim0: n, dim1: 1 }
+  FieldI { buf: rawBufNew(dev, n), dim0: n, dim1: 1 }
 
 pub def fieldZeroI(f: FieldI): Void = rawBufZero(f.buf)
 pub def fieldGet1I(f: FieldI, i: Int): Int = rawBufGetI32(f.buf, i)
@@ -242,24 +242,24 @@ def gActiveRawBufs: Cell (Option (Vec RawBuf)) = cell None
 
 /// Bind an active native `RawBuf` capture list for the duration of kernel tracing.
 pub def withRawBufCapture(bufs: Vec RawBuf, f: () -> a): a = {
-    let prev = @gActiveRawBufs;
-    gActiveRawBufs <- Some(bufs);
-    let res = f();
-    gActiveRawBufs <- prev;
-    res
+  let prev = @gActiveRawBufs;
+  gActiveRawBufs <- Some(bufs);
+  let res = f();
+  gActiveRawBufs <- prev;
+  res
 }
 
 /// Capture a native `RawBuf` into both the active `KBuilder` slot table and the active `RawBuf` list.
 pub def captureBufSlot(b: KBuilder, rb: RawBuf, ty: ScalarTy): Int = {
-    let slot = allocBufSlot(b, ty);
-    match @gActiveRawBufs {
-        Some(bufs) -> vecPush(bufs, rb),
-        None -> (),
-    };
-    slot
+  let slot = allocBufSlot(b, ty);
+  match @gActiveRawBufs {
+    Some(bufs) -> vecPush(bufs, rb),
+    None -> (),
+  };
+  slot
 }
 
-pub data FieldF16  { buf: RawBuf, dim0: Int, dim1: Int }
+pub data FieldF16 { buf: RawBuf, dim0: Int, dim1: Int }
 pub data FieldBF16 { buf: RawBuf, dim0: Int, dim1: Int }
 
 pub def field1DF16(dev: Device, n: Int): FieldF16 = FieldF16 { buf: rawBufNew16(dev, n), dim0: n, dim1: 1 }
@@ -270,17 +270,17 @@ pub def fieldSet1F16(f: FieldF16, i: Int, v: Float): Void = rawBufSetU16(f.buf, 
 pub def fieldGet1BF16(f: FieldBF16, i: Int): Float = bf16BitsToFloat(rawBufGetU16(f.buf, i))
 pub def fieldSet1BF16(f: FieldBF16, i: Int, v: Float): Void = rawBufSetU16(f.buf, i, floatToBf16Bits(v))
 
-pub data HandleF16  { slot: Int }
+pub data HandleF16 { slot: Int }
 pub data HandleBF16 { slot: Int }
 
 instance !Send HandleF16
 instance !Send HandleBF16
 
 pub def useFieldF16(f: FieldF16): HandleF16 =
-    HandleF16 { slot: captureBufSlot(activeBuilder(), f.buf, TyF16) }
+  HandleF16 { slot: captureBufSlot(activeBuilder(), f.buf, TyF16) }
 
 pub def useFieldBF16(f: FieldBF16): HandleBF16 =
-    HandleBF16 { slot: captureBufSlot(activeBuilder(), f.buf, TyBF16) }
+  HandleBF16 { slot: captureBufSlot(activeBuilder(), f.buf, TyBF16) }
 
 pub def read1F16(h: HandleF16, i: ExprI): ExprF = bufReadF16(h.slot, i)
 pub def write1F16(h: HandleF16, i: ExprI, v: ExprF): Void = bufWriteF16(h.slot, i, v)
@@ -292,45 +292,45 @@ pub def write1BF16(h: HandleBF16, i: ExprI, v: ExprF): Void = bufWriteBF16(h.slo
 // ============================================================================
 
 pub data StructField a {
-    buf: RawBuf,
-    layout: LayoutKind,
-    dim0: Int,
-    dim1: Int,
-    numCh: Int,
+  buf: RawBuf,
+  layout: LayoutKind,
+  dim0: Int,
+  dim1: Int,
+  numCh: Int,
 }
 
 pub def structField1D(dev: Device, layout: LayoutKind, n: Int, numCh: Int): StructField a =
-    StructField { buf: rawBufNew(dev, n * numCh), layout: layout, dim0: n, dim1: 1, numCh: numCh }
+  StructField { buf: rawBufNew(dev, n * numCh), layout: layout, dim0: n, dim1: 1, numCh: numCh }
 
 pub def structField2D(dev: Device, layout: LayoutKind, nx: Int, ny: Int, numCh: Int): StructField a = {
-    let capElems = match layout {
-        Morton -> if (nx > 0 && ny > 0) (morton2DHost(nx - 1, ny - 1) + 1) * numCh else numCh,
-        _ -> nx * ny * numCh,
-    };
-    StructField { buf: rawBufNew(dev, capElems), layout: layout, dim0: nx, dim1: ny, numCh: numCh }
+  let capElems = match layout {
+    Morton -> if (nx > 0 && ny > 0) (morton2DHost(nx - 1, ny - 1) + 1) * numCh else numCh,
+    _ -> nx * ny * numCh,
+  };
+  StructField { buf: rawBufNew(dev, capElems), layout: layout, dim0: nx, dim1: ny, numCh: numCh }
 }
 
 verified def hostIdx1(sf: StructField a, elemIdx: Int, ch: Int): Int = match sf.layout {
-    SoA -> ch * (sf.dim0 * sf.dim1) + elemIdx,
-    AoS -> elemIdx * sf.numCh + ch,
-    Morton -> elemIdx * sf.numCh + ch,
+  SoA -> ch * (sf.dim0 * sf.dim1) + elemIdx,
+  AoS -> elemIdx * sf.numCh + ch,
+  Morton -> elemIdx * sf.numCh + ch,
 }
 
 verified def hostIdx2(sf: StructField a, x: Int, y: Int, ch: Int): Int = match sf.layout {
-    SoA -> ch * (sf.dim0 * sf.dim1) + (x * sf.dim1 + y),
-    AoS -> (x * sf.dim1 + y) * sf.numCh + ch,
-    Morton -> morton2DHost(x, y) * sf.numCh + ch,
+  SoA -> ch * (sf.dim0 * sf.dim1) + (x * sf.dim1 + y),
+  AoS -> (x * sf.dim1 + y) * sf.numCh + ch,
+  Morton -> morton2DHost(x, y) * sf.numCh + ch,
 }
 
 pub def sfZero(sf: StructField a): Void = rawBufZero(sf.buf)
 pub def sfGet1(sf: StructField a, elemIdx: Int, ch: Int): Float =
-    rawBufGetF32(sf.buf, hostIdx1(sf, elemIdx, ch))
+  rawBufGetF32(sf.buf, hostIdx1(sf, elemIdx, ch))
 pub def sfSet1(sf: StructField a, elemIdx: Int, ch: Int, v: Float): Void =
-    rawBufSetF32(sf.buf, hostIdx1(sf, elemIdx, ch), v)
+  rawBufSetF32(sf.buf, hostIdx1(sf, elemIdx, ch), v)
 pub def sfGet2(sf: StructField a, x: Int, y: Int, ch: Int): Float =
-    rawBufGetF32(sf.buf, hostIdx2(sf, x, y, ch))
+  rawBufGetF32(sf.buf, hostIdx2(sf, x, y, ch))
 pub def sfSet2(sf: StructField a, x: Int, y: Int, ch: Int, v: Float): Void =
-    rawBufSetF32(sf.buf, hostIdx2(sf, x, y, ch), v)
+  rawBufSetF32(sf.buf, hostIdx2(sf, x, y, ch), v)
 
 // ============================================================================
 // Auto-Capturing Kernel Handles (zero manual buffer-list plumbing!)
@@ -339,11 +339,11 @@ pub def sfSet2(sf: StructField a, x: Int, y: Int, ch: Int, v: Float): Void =
 pub data HandleF { slot: Int, dim1: Int }
 pub data HandleI { slot: Int, dim1: Int }
 pub data StructHandle a {
-    slot: Int,
-    layout: LayoutKind,
-    count: Int,
-    dim1: Int,
-    numCh: Int,
+  slot: Int,
+  layout: LayoutKind,
+  count: Int,
+  dim1: Int,
+  numCh: Int,
 }
 
 instance !Send HandleF
@@ -351,19 +351,19 @@ instance !Send HandleI
 instance !Send (StructHandle a)
 
 pub def useFieldF(f: FieldF): HandleF =
-    HandleF { slot: captureBufSlot(activeBuilder(), f.buf, TyF32), dim1: f.dim1 }
+  HandleF { slot: captureBufSlot(activeBuilder(), f.buf, TyF32), dim1: f.dim1 }
 
 pub def useFieldI(f: FieldI): HandleI =
-    HandleI { slot: captureBufSlot(activeBuilder(), f.buf, TyI32), dim1: f.dim1 }
+  HandleI { slot: captureBufSlot(activeBuilder(), f.buf, TyI32), dim1: f.dim1 }
 
 pub def useStruct(sf: StructField a): StructHandle a =
-    StructHandle {
-        slot: captureBufSlot(activeBuilder(), sf.buf, TyF32),
-        layout: sf.layout,
-        count: sf.dim0 * sf.dim1,
-        dim1: sf.dim1,
-        numCh: sf.numCh,
-    }
+  StructHandle {
+    slot: captureBufSlot(activeBuilder(), sf.buf, TyF32),
+    layout: sf.layout,
+    count: sf.dim0 * sf.dim1,
+    dim1: sf.dim1,
+    numCh: sf.numCh,
+  }
 
 pub def read1F(h: HandleF, i: ExprI): ExprF = bufReadF(h.slot, i)
 pub def write1F(h: HandleF, i: ExprI, v: ExprF): Void = bufWriteF(h.slot, i, v)
@@ -379,62 +379,62 @@ pub def atomicAdd1I(h: HandleI, i: ExprI, v: ExprI): Void = bufAtomicAddI(h.slot
 pub def atomicOr1I(h: HandleI, i: ExprI, v: ExprI): Void = bufAtomicOrI(h.slot, i, v)
 
 pub def atomicLoadF(h: HandleF, i: ExprI): ExprF =
-    bufAtomicLoadF(h.slot, i)
+  bufAtomicLoadF(h.slot, i)
 pub def atomicStoreF(h: HandleF, i: ExprI, v: ExprF): Void =
-    bufAtomicStoreF(h.slot, i, v)
+  bufAtomicStoreF(h.slot, i, v)
 pub def atomicLoadI(h: HandleI, i: ExprI): ExprI =
-    bufAtomicLoadI(h.slot, i)
+  bufAtomicLoadI(h.slot, i)
 pub def atomicStoreI(h: HandleI, i: ExprI, v: ExprI): Void =
-    bufAtomicStoreI(h.slot, i, v)
+  bufAtomicStoreI(h.slot, i, v)
 pub def atomicMinI(h: HandleI, i: ExprI, v: ExprI): Void =
-    bufAtomicMinI(h.slot, i, v)
+  bufAtomicMinI(h.slot, i, v)
 pub def atomicMaxI(h: HandleI, i: ExprI, v: ExprI): Void =
-    bufAtomicMaxI(h.slot, i, v)
+  bufAtomicMaxI(h.slot, i, v)
 pub def atomicFetchAddI(h: HandleI, i: ExprI, v: ExprI): ExprI =
-    bufAtomicFetchAddI(h.slot, i, v)
+  bufAtomicFetchAddI(h.slot, i, v)
 pub def atomicFetchMinI(h: HandleI, i: ExprI, v: ExprI): ExprI =
-    bufAtomicFetchMinI(h.slot, i, v)
+  bufAtomicFetchMinI(h.slot, i, v)
 pub def atomicFetchMaxI(h: HandleI, i: ExprI, v: ExprI): ExprI =
-    bufAtomicFetchMaxI(h.slot, i, v)
+  bufAtomicFetchMaxI(h.slot, i, v)
 pub def atomicFetchOrI(h: HandleI, i: ExprI, v: ExprI): ExprI =
-    bufAtomicFetchOrI(h.slot, i, v)
+  bufAtomicFetchOrI(h.slot, i, v)
 
 /// Return the observed old value. Replace only if it equals expected.
 pub def atomicCasI(h: HandleI, i: ExprI, expected: ExprI, desired: ExprI): ExprI =
-    bufAtomicCasI(h.slot, i, expected, desired)
+  bufAtomicCasI(h.slot, i, expected, desired)
 pub def atomicAddI(h: HandleI, i: ExprI, v: ExprI): Void = atomicAdd1I(h, i, v)
 pub def atomicOrI(h: HandleI, i: ExprI, v: ExprI): Void = atomicOr1I(h, i, v)
 pub def atomicAddF(h: HandleF, i: ExprI, v: ExprF): Void = atomicAdd1F(h, i, v)
 
 verified def sfIdx1(h: StructHandle a, elemIdx: ExprI, ch: Int): ExprI = match h.layout {
-    SoA -> (ch * h.count) + elemIdx,
-    AoS -> elemIdx * h.numCh + ch,
-    Morton -> elemIdx * h.numCh + ch,
+  SoA -> (ch * h.count) + elemIdx,
+  AoS -> elemIdx * h.numCh + ch,
+  Morton -> elemIdx * h.numCh + ch,
 }
 
 verified def sfIdx2(h: StructHandle a, x: ExprI, y: ExprI, ch: Int): ExprI = match h.layout {
-    SoA -> (ch * h.count) + (x * h.dim1 + y),
-    AoS -> (x * h.dim1 + y) * h.numCh + ch,
-    Morton -> morton2DEdsl(x, y) * h.numCh + ch,
+  SoA -> (ch * h.count) + (x * h.dim1 + y),
+  AoS -> (x * h.dim1 + y) * h.numCh + ch,
+  Morton -> morton2DEdsl(x, y) * h.numCh + ch,
 }
 
 pub def read1(h: StructHandle a, i: ExprI): a =
-    elemRead((ch) -> bufReadF(h.slot, sfIdx1(h, i, ch)), cellNew(0))
+  elemRead((ch) -> bufReadF(h.slot, sfIdx1(h, i, ch)), cellNew(0))
 
 pub def write1(h: StructHandle a, i: ExprI, val: a): Void =
-    elemWrite((ch, v) -> bufWriteF(h.slot, sfIdx1(h, i, ch), v), cellNew(0), val)
+  elemWrite((ch, v) -> bufWriteF(h.slot, sfIdx1(h, i, ch), v), cellNew(0), val)
 
 pub def atomicAdd1(h: StructHandle a, i: ExprI, val: a): Void =
-    elemWrite((ch, v) -> bufAtomicAddF(h.slot, sfIdx1(h, i, ch), v), cellNew(0), val)
+  elemWrite((ch, v) -> bufAtomicAddF(h.slot, sfIdx1(h, i, ch), v), cellNew(0), val)
 
 pub def read2(h: StructHandle a, x: ExprI, y: ExprI): a =
-    elemRead((ch) -> bufReadF(h.slot, sfIdx2(h, x, y, ch)), cellNew(0))
+  elemRead((ch) -> bufReadF(h.slot, sfIdx2(h, x, y, ch)), cellNew(0))
 
 pub def write2(h: StructHandle a, x: ExprI, y: ExprI, val: a): Void =
-    elemWrite((ch, v) -> bufWriteF(h.slot, sfIdx2(h, x, y, ch), v), cellNew(0), val)
+  elemWrite((ch, v) -> bufWriteF(h.slot, sfIdx2(h, x, y, ch), v), cellNew(0), val)
 
 pub def atomicAdd2(h: StructHandle a, x: ExprI, y: ExprI, val: a): Void =
-    elemWrite((ch, v) -> bufAtomicAddF(h.slot, sfIdx2(h, x, y, ch), v), cellNew(0), val)
+  elemWrite((ch, v) -> bufAtomicAddF(h.slot, sfIdx2(h, x, y, ch), v), cellNew(0), val)
 
 // Ergonomic `h @ idx` and `kWrite(h, idx, val)` instances for all 1D field handles
 instance KRead HandleF ExprF { def (@@)(h: HandleF, i: ExprI): ExprF = read1F(h, i) }

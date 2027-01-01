@@ -8,74 +8,74 @@ use sys.env.{argCount, argAt}
 use sys.fs.mkdirAll
 use kernel.device.{autoDevice}
 use kernel.edsl.{
-    i32, threadId, andB, i2f, kCos,
-    kVar, val, (:=), (:+), (<~),
-    whileLoop
+  i32, threadId, andB, i2f, kCos,
+  kVar, val, (:=), (:+), (<~),
+  whileLoop
 }
 use kernel.gui.{canvasNew, useCanvas, packRgb, canvasSetPx, canvasSavePpm}
 use kernel.run.{launchElements, sync}
 
 def pad4(n: Int): String =
-    if (n < 10) "000" + intToStr(n)
-    else if (n < 100) "00" + intToStr(n)
-    else if (n < 1000) "0" + intToStr(n)
-    else intToStr(n)
+  if (n < 10) "000" + intToStr(n)
+  else if (n < 100) "00" + intToStr(n)
+  else if (n < 1000) "0" + intToStr(n)
+  else intToStr(n)
 
 def main(): Void = {
-    let outDir = if (argCount() >= 2) argAt(1) else "build/frames_julia";
-    let _ = mkdirAll(outDir);
+  let outDir = if (argCount() >= 2) argAt(1) else "build/frames_julia";
+  let _ = mkdirAll(outDir);
 
-    let dev = autoDevice();
-    let imgW = 512;
-    let imgH = 512;
-    let canvas = canvasNew(dev, imgW, imgH);
-    let nFrames = 90;
-    let maxIter = 80;
+  let dev = autoDevice();
+  let imgW = 512;
+  let imgH = 512;
+  let canvas = canvasNew(dev, imgW, imgH);
+  let nFrames = 90;
+  let maxIter = 80;
 
-    let f = cellNew(0);
-    while (cellGet(f) < nFrames) {
-        let theta = intToFloat(cellGet(f)) * (6.28318530718 / intToFloat(nFrames));
-        let cr = 0.7885 * cos(theta);
-        let ci = 0.7885 * sin(theta);
+  let f = cellNew(0);
+  while (cellGet(f) < nFrames) {
+    let theta = intToFloat(cellGet(f)) * (6.28318530718 / intToFloat(nFrames));
+    let cr = 0.7885 * cos(theta);
+    let ci = 0.7885 * sin(theta);
 
-        // Shape-agnostic & scalar-lifted: compiles ONCE on frame 0, 89 cache hits after!
-        launchElements(dev, "julia_frame", imgW * imgH, () -> {
-            let hc = useCanvas(canvas);
-            let tid = threadId();
-            let px = tid % i32(imgW);
-            let py = tid / imgW;
+    // Shape-agnostic & scalar-lifted: compiles ONCE on frame 0, 89 cache hits after!
+    launchElements(dev, "julia_frame", imgW * imgH, () -> {
+      let hc = useCanvas(canvas);
+      let tid = threadId();
+      let px = tid % i32(imgW);
+      let py = tid / imgW;
 
-            let zr = kVar((i2f(px) / intToFloat(imgW) - 0.5) * 3.0);
-            let zi = kVar((i2f(py) / intToFloat(imgH) - 0.5) * 3.0);
-            let it = kVar(0);
+      let zr = kVar((i2f(px) / intToFloat(imgW) - 0.5) * 3.0);
+      let zi = kVar((i2f(py) / intToFloat(imgH) - 0.5) * 3.0);
+      let it = kVar(0);
 
-            whileLoop(
-                () -> {
-                    let x = val(zr);
-                    let y = val(zi);
-                    andB(x * x + y * y <~ 20.0, val(it) <~ maxIter)
-                },
-                () -> {
-                    let x = val(zr);
-                    let y = val(zi);
-                    zr := x * x - y * y + cr;
-                    zi := 2.0 * x * y + ci;
-                    it :+ i32(1)
-                }
-            );
+      whileLoop(
+        () -> {
+          let x = val(zr);
+          let y = val(zi);
+          andB(x * x + y * y <~ 20.0, val(it) <~ maxIter)
+        },
+        () -> {
+          let x = val(zr);
+          let y = val(zi);
+          zr := x * x - y * y + cr;
+          zi := 2.0 * x * y + ci;
+          it :+ i32(1)
+        }
+      );
 
-            let t = i2f(val(it)) / intToFloat(maxIter);
-            let r = 0.5 + 0.5 * kCos(6.28318 * (t * 2.5 + 0.00));
-            let g = 0.5 + 0.5 * kCos(6.28318 * (t * 2.5 + 0.33));
-            let b = 0.5 + 0.5 * kCos(6.28318 * (t * 2.5 + 0.67));
-            let shade = 1.0 - t * 0.85;
-            canvasSetPx(hc, px, py, packRgb(r * shade, g * shade, b * shade))
-        });
+      let t = i2f(val(it)) / intToFloat(maxIter);
+      let r = 0.5 + 0.5 * kCos(6.28318 * (t * 2.5 + 0.00));
+      let g = 0.5 + 0.5 * kCos(6.28318 * (t * 2.5 + 0.33));
+      let b = 0.5 + 0.5 * kCos(6.28318 * (t * 2.5 + 0.67));
+      let shade = 1.0 - t * 0.85;
+      canvasSetPx(hc, px, py, packRgb(r * shade, g * shade, b * shade))
+    });
 
-        sync(dev);
-        let path = outDir + "/frame_" + pad4(cellGet(f)) + ".ppm";
-        let _ = canvasSavePpm(canvas, path);
-        cellSet(f, cellGet(f) + 1)
-    };
-    printLn("Rendered " + intToStr(nFrames) + " Julia Set frames to " + outDir)
+    sync(dev);
+    let path = outDir + "/frame_" + pad4(cellGet(f)) + ".ppm";
+    let _ = canvasSavePpm(canvas, path);
+    cellSet(f, cellGet(f) + 1)
+  };
+  printLn("Rendered " + intToStr(nFrames) + " Julia Set frames to " + outDir)
 }

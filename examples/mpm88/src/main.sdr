@@ -9,256 +9,256 @@ use sys.env.{argCount, argAt}
 use sys.fs.mkdirAll
 use kernel.device.{autoDevice}
 use kernel.edsl.{
-    ExprF, ExprI, f32, i32, threadId,
-    ltF, gtF, ltI, geI, eqI, modI, andB, selectF, kLog, kFloor, kMaxF, i2f, f2i,
-    varNewF, varGetF, varSetF, varAddF, ifThen, forRange
+  ExprF, ExprI, f32, i32, threadId,
+  ltF, gtF, ltI, geI, eqI, modI, andB, selectF, kLog, kFloor, kMaxF, i2f, f2i,
+  varNewF, varGetF, varSetF, varAddF, ifThen, forRange
 }
 use kernel.linalg.{Vec2, Mat2, vec2, vec2Zero, mat2, mat2Identity, mat2Det, mat2InvT, mat2Transpose, outer2}
 use kernel.field.{
-    SoA, FieldElem, FieldI, field1DI, fieldSet1I, useFieldI, read1I,
-    StructField, structField1D, structField2D, sfSet1, useStruct,
-    read1, write1, read2, write2, atomicAdd2
+  SoA, FieldElem, FieldI, field1DI, fieldSet1I, useFieldI, read1I,
+  StructField, structField1D, structField2D, sfSet1, useStruct,
+  read1, write1, read2, write2, atomicAdd2
 }
 use kernel.gui.{Canvas, canvasNew, useCanvas, packRgbConst, canvasSetPx, canvasDrawDisk, canvasSavePpm}
 use kernel.run.{compileElements, dispatch, sync}
 
 data MpmParticle {
-    x: Vec2,
-    v: Vec2,
-    c: Mat2,
-    f: Mat2,
+  x: Vec2,
+  v: Vec2,
+  c: Mat2,
+  f: Mat2,
 } : FieldElem
 
 data GridCell {
-    mv: Vec2,
-    mass: ExprF,
+  mv: Vec2,
+  mass: ExprF,
 } : FieldElem
 
 def pad4(n: Int): String =
-    if (n < 10) "000" + intToStr(n)
-    else if (n < 100) "00" + intToStr(n)
-    else if (n < 1000) "0" + intToStr(n)
-    else intToStr(n)
+  if (n < 10) "000" + intToStr(n)
+  else if (n < 100) "00" + intToStr(n)
+  else if (n < 1000) "0" + intToStr(n)
+  else intToStr(n)
 
 def main(): Void = {
-    let outDir = if (argCount() >= 2) argAt(1) else "build/frames_mpm88";
-    let _ = mkdirAll(outDir);
+  let outDir = if (argCount() >= 2) argAt(1) else "build/frames_mpm88";
+  let _ = mkdirAll(outDir);
 
-    let dev = autoDevice();
-    let imgW = 512;
-    let imgH = 512;
-    let canvas = canvasNew(dev, imgW, imgH);
+  let dev = autoDevice();
+  let imgW = 512;
+  let imgH = 512;
+  let canvas = canvasNew(dev, imgW, imgH);
 
-    let nGrid = 64;
-    let dx = 1.0 / intToFloat(nGrid);
-    let invDx = intToFloat(nGrid);
-    let dt = 2.0e-4;
-    let pVol = (dx * 0.5) * (dx * 0.5);
-    let pMass = pVol * 1.0;
-    let eYoung = 600.0;
-    let nu = 0.22;
-    let mu0 = eYoung / (2.0 * (1.0 + nu));
-    let lam0 = eYoung * nu / ((1.0 + nu) * (1.0 - 2.0 * nu));
+  let nGrid = 64;
+  let dx = 1.0 / intToFloat(nGrid);
+  let invDx = intToFloat(nGrid);
+  let dt = 2.0e-4;
+  let pVol = (dx * 0.5) * (dx * 0.5);
+  let pMass = pVol * 1.0;
+  let eYoung = 600.0;
+  let nu = 0.22;
+  let mu0 = eYoung / (2.0 * (1.0 + nu));
+  let lam0 = eYoung * nu / ((1.0 + nu) * (1.0 - 2.0 * nu));
 
-    // Two 32x32 elastic jelly squares = 2048 particles
-    let side = 32;
-    let nPerBlock = side * side;
-    let nParticles = nPerBlock * 2;
-    let particles: StructField MpmParticle = structField1D(dev, SoA, nParticles, 12);
-    let colors = field1DI(dev, nParticles);
-    let grid: StructField GridCell = structField2D(dev, SoA, nGrid, nGrid, 3);
+  // Two 32x32 elastic jelly squares = 2048 particles
+  let side = 32;
+  let nPerBlock = side * side;
+  let nParticles = nPerBlock * 2;
+  let particles: StructField MpmParticle = structField1D(dev, SoA, nParticles, 12);
+  let colors = field1DI(dev, nParticles);
+  let grid: StructField GridCell = structField2D(dev, SoA, nGrid, nGrid, 3);
 
-    // Block 0 (cyan-blue): left, moving right-down
-    // Block 1 (coral-amber): right, moving left-down
-    let col0 = (-16777216) | (245 << 16) | (195 << 8) | 66;   // RGB(66, 195, 245)
-    let col1 = (-16777216) | (98 << 16)  | (126 << 8) | 255;  // RGB(255, 126, 98)
+  // Block 0 (cyan-blue): left, moving right-down
+  // Block 1 (coral-amber): right, moving left-down
+  let col0 = (-16777216) | (245 << 16) | (195 << 8) | 66; // RGB(66, 195, 245)
+  let col1 = (-16777216) | (98 << 16) | (126 << 8) | 255; // RGB(255, 126, 98)
 
-    let pyi = cellNew(0);
-    while (cellGet(pyi) < side) {
-        let pxi = cellNew(0);
-        while (cellGet(pxi) < side) {
-            let pid0 = cellGet(pyi) * side + cellGet(pxi);
-            let pid1 = nPerBlock + pid0;
-            let ox = intToFloat(cellGet(pxi)) * (0.22 / intToFloat(side));
-            let oy = intToFloat(cellGet(pyi)) * (0.22 / intToFloat(side));
+  let pyi = cellNew(0);
+  while (cellGet(pyi) < side) {
+    let pxi = cellNew(0);
+    while (cellGet(pxi) < side) {
+      let pid0 = cellGet(pyi) * side + cellGet(pxi);
+      let pid1 = nPerBlock + pid0;
+      let ox = intToFloat(cellGet(pxi)) * (0.22 / intToFloat(side));
+      let oy = intToFloat(cellGet(pyi)) * (0.22 / intToFloat(side));
 
-            sfSet1(particles, pid0, 0, 0.16 + ox);
-            sfSet1(particles, pid0, 1, 0.52 + oy);
-            sfSet1(particles, pid0, 2, 1.35);
-            sfSet1(particles, pid0, 3, -0.35);
-            sfSet1(particles, pid0, 8, 1.0);
-            sfSet1(particles, pid0, 11, 1.0);
-            fieldSet1I(colors, pid0, col0);
+      sfSet1(particles, pid0, 0, 0.16 + ox);
+      sfSet1(particles, pid0, 1, 0.52 + oy);
+      sfSet1(particles, pid0, 2, 1.35);
+      sfSet1(particles, pid0, 3, -0.35);
+      sfSet1(particles, pid0, 8, 1.0);
+      sfSet1(particles, pid0, 11, 1.0);
+      fieldSet1I(colors, pid0, col0);
 
-            sfSet1(particles, pid1, 0, 0.62 + ox);
-            sfSet1(particles, pid1, 1, 0.44 + oy);
-            sfSet1(particles, pid1, 2, -1.35);
-            sfSet1(particles, pid1, 3, 0.15);
-            sfSet1(particles, pid1, 8, 1.0);
-            sfSet1(particles, pid1, 11, 1.0);
-            fieldSet1I(colors, pid1, col1);
+      sfSet1(particles, pid1, 0, 0.62 + ox);
+      sfSet1(particles, pid1, 1, 0.44 + oy);
+      sfSet1(particles, pid1, 2, -1.35);
+      sfSet1(particles, pid1, 3, 0.15);
+      sfSet1(particles, pid1, 8, 1.0);
+      sfSet1(particles, pid1, 11, 1.0);
+      fieldSet1I(colors, pid1, col1);
 
-            cellSet(pxi, cellGet(pxi) + 1)
-        };
-        cellSet(pyi, cellGet(pyi) + 1)
+      cellSet(pxi, cellGet(pxi) + 1)
     };
+    cellSet(pyi, cellGet(pyi) + 1)
+  };
 
-    // Compile all 6 GPU kernels ONCE!
-    let kClearGrid = compileElements(dev, "mpm_clear_grid", nGrid * nGrid, () -> {
-        let hg = useStruct(grid);
-        let tid = threadId();
-        write2(hg, tid / nGrid, modI(tid, i32(nGrid)), GridCell { mv: vec2Zero(), mass: f32(0.0) })
+  // Compile all 6 GPU kernels ONCE!
+  let kClearGrid = compileElements(dev, "mpm_clear_grid", nGrid * nGrid, () -> {
+    let hg = useStruct(grid);
+    let tid = threadId();
+    write2(hg, tid / nGrid, modI(tid, i32(nGrid)), GridCell { mv: vec2Zero(), mass: f32(0.0) })
+  });
+
+  let kP2g = compileElements(dev, "mpm_p2g", nParticles, () -> {
+    let hp = useStruct(particles);
+    let hg = useStruct(grid);
+    let p: MpmParticle = read1(hp, threadId());
+
+    let gxF = p.x.x * invDx;
+    let gyF = p.x.y * invDx;
+    let bx = f2i(kFloor(gxF - 0.5));
+    let by = f2i(kFloor(gyF - 0.5));
+    let fx = gxF - i2f(bx);
+    let fy = gyF - i2f(by);
+
+    let wx0 = 0.5 * (1.5 - fx) * (1.5 - fx);
+    let wx1 = 0.75 - (fx - 1.0) * (fx - 1.0);
+    let wx2 = 0.5 * (fx - 0.5) * (fx - 0.5);
+    let wy0 = 0.5 * (1.5 - fy) * (1.5 - fy);
+    let wy1 = 0.75 - (fy - 1.0) * (fy - 1.0);
+    let wy2 = 0.5 * (fy - 0.5) * (fy - 0.5);
+
+    let jDet = kMaxF(mat2Det(p.f), f32(0.2));
+    let fInvT = mat2InvT(p.f);
+    let pStress = mu0 * (p.f - fInvT) + (lam0 * kLog(jDet)) * fInvT;
+    let affine = (-dt * pVol * 4.0 * invDx * invDx) * (pStress * mat2Transpose(p.f)) + pMass * p.c;
+
+    forRange(0, 3, (ii) -> {
+      let wx = selectF(eqI(ii, i32(0)), wx0, selectF(eqI(ii, i32(1)), wx1, wx2));
+      forRange(0, 3, (jj) -> {
+        let wy = selectF(eqI(jj, i32(0)), wy0, selectF(eqI(jj, i32(1)), wy1, wy2));
+        let w = wx * wy;
+        let dpos = vec2((i2f(ii) - fx) * dx, (i2f(jj) - fy) * dx);
+        let mv = (pMass * p.v + affine * dpos) * w;
+        atomicAdd2(hg, bx + ii, by + jj, GridCell { mv: mv, mass: w * pMass })
+      })
+    })
+  });
+
+  let kGridOp = compileElements(dev, "mpm_grid_op", nGrid * nGrid, () -> {
+    let hg = useStruct(grid);
+    let tid = threadId();
+    let gx = tid / nGrid;
+    let gy = modI(tid, i32(nGrid));
+    let gCell: GridCell = read2(hg, gx, gy);
+    ifThen(gtF(gCell.mass, f32(0.0)), () -> {
+      let vx = varNewF(gCell.mv.x / gCell.mass);
+      let vy = varNewF(gCell.mv.y / gCell.mass - dt * 9.8);
+      let bound = i32(3);
+      let hiB = i32(nGrid - 3);
+      ifThen(andB(ltI(gx, bound), ltF(varGetF(vx), f32(0.0))), () -> varSetF(vx, -varGetF(vx) * 0.4));
+      ifThen(andB(geI(gx, hiB), gtF(varGetF(vx), f32(0.0))), () -> varSetF(vx, -varGetF(vx) * 0.4));
+      ifThen(andB(ltI(gy, bound), ltF(varGetF(vy), f32(0.0))), () -> varSetF(vy, -varGetF(vy) * 0.4));
+      ifThen(andB(geI(gy, hiB), gtF(varGetF(vy), f32(0.0))), () -> varSetF(vy, -varGetF(vy) * 0.4));
+      write2(hg, gx, gy, GridCell { mv: vec2(varGetF(vx), varGetF(vy)), mass: gCell.mass })
+    })
+  });
+
+  let kG2p = compileElements(dev, "mpm_g2p", nParticles, () -> {
+    let hp = useStruct(particles);
+    let hg = useStruct(grid);
+    let idx = threadId();
+    let p: MpmParticle = read1(hp, idx);
+
+    let gxF = p.x.x * invDx;
+    let gyF = p.x.y * invDx;
+    let bx = f2i(kFloor(gxF - 0.5));
+    let by = f2i(kFloor(gyF - 0.5));
+    let fx = gxF - i2f(bx);
+    let fy = gyF - i2f(by);
+
+    let wx0 = 0.5 * (1.5 - fx) * (1.5 - fx);
+    let wx1 = 0.75 - (fx - 1.0) * (fx - 1.0);
+    let wx2 = 0.5 * (fx - 0.5) * (fx - 0.5);
+    let wy0 = 0.5 * (1.5 - fy) * (1.5 - fy);
+    let wy1 = 0.75 - (fy - 1.0) * (fy - 1.0);
+    let wy2 = 0.5 * (fy - 0.5) * (fy - 0.5);
+
+    let nvx = varNewF(f32(0.0));
+    let nvy = varNewF(f32(0.0));
+    let c00 = varNewF(f32(0.0));
+    let c01 = varNewF(f32(0.0));
+    let c10 = varNewF(f32(0.0));
+    let c11 = varNewF(f32(0.0));
+
+    forRange(0, 3, (ii) -> {
+      let wx = selectF(eqI(ii, i32(0)), wx0, selectF(eqI(ii, i32(1)), wx1, wx2));
+      forRange(0, 3, (jj) -> {
+        let wy = selectF(eqI(jj, i32(0)), wy0, selectF(eqI(jj, i32(1)), wy1, wy2));
+        let w = wx * wy;
+        let gCell: GridCell = read2(hg, bx + ii, by + jj);
+        let dpos = vec2(i2f(ii) - fx, i2f(jj) - fy);
+        varAddF(nvx, w * gCell.mv.x);
+        varAddF(nvy, w * gCell.mv.y);
+        let term = (4.0 * invDx * w) * outer2(gCell.mv, dpos);
+        varAddF(c00, term.m00);
+        varAddF(c01, term.m01);
+        varAddF(c10, term.m10);
+        varAddF(c11, term.m11)
+      })
     });
 
-    let kP2g = compileElements(dev, "mpm_p2g", nParticles, () -> {
-        let hp = useStruct(particles);
-        let hg = useStruct(grid);
-        let p: MpmParticle = read1(hp, threadId());
+    let newV = vec2(varGetF(nvx), varGetF(nvy));
+    let newC = mat2(varGetF(c00), varGetF(c01), varGetF(c10), varGetF(c11));
+    write1(hp, idx, MpmParticle {
+      x: p.x + dt * newV,
+      v: newV,
+      c: newC,
+      f: (mat2Identity() + dt * newC) * p.f,
+    })
+  });
 
-        let gxF = p.x.x * invDx;
-        let gyF = p.x.y * invDx;
-        let bx = f2i(kFloor(gxF - 0.5));
-        let by = f2i(kFloor(gyF - 0.5));
-        let fx = gxF - i2f(bx);
-        let fy = gyF - i2f(by);
+  let kClearBg = compileElements(dev, "mpm_clear_bg", imgW * imgH, () -> {
+    let hc = useCanvas(canvas);
+    let tid = threadId();
+    let x = modI(tid, i32(imgW));
+    let y = tid / imgW;
+    let bg = packRgbConst(17, 24, 39); // slate-900 dark background
+    let floorCol = packRgbConst(45, 55, 72); // subtle floor bar
+    canvasSetPx(hc, x, y, bg);
+    ifThen(ltI(y, i32(22)), () -> canvasSetPx(hc, x, y, floorCol))
+  });
 
-        let wx0 = 0.5 * (1.5 - fx) * (1.5 - fx);
-        let wx1 = 0.75 - (fx - 1.0) * (fx - 1.0);
-        let wx2 = 0.5 * (fx - 0.5) * (fx - 0.5);
-        let wy0 = 0.5 * (1.5 - fy) * (1.5 - fy);
-        let wy1 = 0.75 - (fy - 1.0) * (fy - 1.0);
-        let wy2 = 0.5 * (fy - 0.5) * (fy - 0.5);
+  let kDrawParticles = compileElements(dev, "mpm_draw", nParticles, () -> {
+    let hp = useStruct(particles);
+    let hCol = useFieldI(colors);
+    let hc = useCanvas(canvas);
+    let idx = threadId();
+    let p: MpmParticle = read1(hp, idx);
+    let px = f2i(p.x.x * intToFloat(imgW));
+    let py = f2i(p.x.y * intToFloat(imgH));
+    canvasDrawDisk(hc, px, py, 2, read1I(hCol, idx))
+  });
 
-        let jDet = kMaxF(mat2Det(p.f), f32(0.2));
-        let fInvT = mat2InvT(p.f);
-        let pStress = mu0 * (p.f - fInvT) + (lam0 * kLog(jDet)) * fInvT;
-        let affine = (-dt * pVol * 4.0 * invDx * invDx) * (pStress * mat2Transpose(p.f)) + pMass * p.c;
-
-        forRange(0, 3, (ii) -> {
-            let wx = selectF(eqI(ii, i32(0)), wx0, selectF(eqI(ii, i32(1)), wx1, wx2));
-            forRange(0, 3, (jj) -> {
-                let wy = selectF(eqI(jj, i32(0)), wy0, selectF(eqI(jj, i32(1)), wy1, wy2));
-                let w = wx * wy;
-                let dpos = vec2((i2f(ii) - fx) * dx, (i2f(jj) - fy) * dx);
-                let mv = (pMass * p.v + affine * dpos) * w;
-                atomicAdd2(hg, bx + ii, by + jj, GridCell { mv: mv, mass: w * pMass })
-            })
-        })
-    });
-
-    let kGridOp = compileElements(dev, "mpm_grid_op", nGrid * nGrid, () -> {
-        let hg = useStruct(grid);
-        let tid = threadId();
-        let gx = tid / nGrid;
-        let gy = modI(tid, i32(nGrid));
-        let gCell: GridCell = read2(hg, gx, gy);
-        ifThen(gtF(gCell.mass, f32(0.0)), () -> {
-            let vx = varNewF(gCell.mv.x / gCell.mass);
-            let vy = varNewF(gCell.mv.y / gCell.mass - dt * 9.8);
-            let bound = i32(3);
-            let hiB = i32(nGrid - 3);
-            ifThen(andB(ltI(gx, bound), ltF(varGetF(vx), f32(0.0))), () -> varSetF(vx, -varGetF(vx) * 0.4));
-            ifThen(andB(geI(gx, hiB), gtF(varGetF(vx), f32(0.0))), () -> varSetF(vx, -varGetF(vx) * 0.4));
-            ifThen(andB(ltI(gy, bound), ltF(varGetF(vy), f32(0.0))), () -> varSetF(vy, -varGetF(vy) * 0.4));
-            ifThen(andB(geI(gy, hiB), gtF(varGetF(vy), f32(0.0))), () -> varSetF(vy, -varGetF(vy) * 0.4));
-            write2(hg, gx, gy, GridCell { mv: vec2(varGetF(vx), varGetF(vy)), mass: gCell.mass })
-        })
-    });
-
-    let kG2p = compileElements(dev, "mpm_g2p", nParticles, () -> {
-        let hp = useStruct(particles);
-        let hg = useStruct(grid);
-        let idx = threadId();
-        let p: MpmParticle = read1(hp, idx);
-
-        let gxF = p.x.x * invDx;
-        let gyF = p.x.y * invDx;
-        let bx = f2i(kFloor(gxF - 0.5));
-        let by = f2i(kFloor(gyF - 0.5));
-        let fx = gxF - i2f(bx);
-        let fy = gyF - i2f(by);
-
-        let wx0 = 0.5 * (1.5 - fx) * (1.5 - fx);
-        let wx1 = 0.75 - (fx - 1.0) * (fx - 1.0);
-        let wx2 = 0.5 * (fx - 0.5) * (fx - 0.5);
-        let wy0 = 0.5 * (1.5 - fy) * (1.5 - fy);
-        let wy1 = 0.75 - (fy - 1.0) * (fy - 1.0);
-        let wy2 = 0.5 * (fy - 0.5) * (fy - 0.5);
-
-        let nvx = varNewF(f32(0.0));
-        let nvy = varNewF(f32(0.0));
-        let c00 = varNewF(f32(0.0));
-        let c01 = varNewF(f32(0.0));
-        let c10 = varNewF(f32(0.0));
-        let c11 = varNewF(f32(0.0));
-
-        forRange(0, 3, (ii) -> {
-            let wx = selectF(eqI(ii, i32(0)), wx0, selectF(eqI(ii, i32(1)), wx1, wx2));
-            forRange(0, 3, (jj) -> {
-                let wy = selectF(eqI(jj, i32(0)), wy0, selectF(eqI(jj, i32(1)), wy1, wy2));
-                let w = wx * wy;
-                let gCell: GridCell = read2(hg, bx + ii, by + jj);
-                let dpos = vec2(i2f(ii) - fx, i2f(jj) - fy);
-                varAddF(nvx, w * gCell.mv.x);
-                varAddF(nvy, w * gCell.mv.y);
-                let term = (4.0 * invDx * w) * outer2(gCell.mv, dpos);
-                varAddF(c00, term.m00);
-                varAddF(c01, term.m01);
-                varAddF(c10, term.m10);
-                varAddF(c11, term.m11)
-            })
-        });
-
-        let newV = vec2(varGetF(nvx), varGetF(nvy));
-        let newC = mat2(varGetF(c00), varGetF(c01), varGetF(c10), varGetF(c11));
-        write1(hp, idx, MpmParticle {
-            x: p.x + dt * newV,
-            v: newV,
-            c: newC,
-            f: (mat2Identity() + dt * newC) * p.f,
-        })
-    });
-
-    let kClearBg = compileElements(dev, "mpm_clear_bg", imgW * imgH, () -> {
-        let hc = useCanvas(canvas);
-        let tid = threadId();
-        let x = modI(tid, i32(imgW));
-        let y = tid / imgW;
-        let bg = packRgbConst(17, 24, 39);       // slate-900 dark background
-        let floorCol = packRgbConst(45, 55, 72); // subtle floor bar
-        canvasSetPx(hc, x, y, bg);
-        ifThen(ltI(y, i32(22)), () -> canvasSetPx(hc, x, y, floorCol))
-    });
-
-    let kDrawParticles = compileElements(dev, "mpm_draw", nParticles, () -> {
-        let hp = useStruct(particles);
-        let hCol = useFieldI(colors);
-        let hc = useCanvas(canvas);
-        let idx = threadId();
-        let p: MpmParticle = read1(hp, idx);
-        let px = f2i(p.x.x * intToFloat(imgW));
-        let py = f2i(p.x.y * intToFloat(imgH));
-        canvasDrawDisk(hc, px, py, 2, read1I(hCol, idx))
-    });
-
-    let nFrames = 90;
-    let substeps = 25;
-    let f = cellNew(0);
-    while (cellGet(f) < nFrames) {
-        let s = cellNew(0);
-        while (cellGet(s) < substeps) {
-            dispatch(kClearGrid);
-            dispatch(kP2g);
-            dispatch(kGridOp);
-            dispatch(kG2p);
-            cellSet(s, cellGet(s) + 1)
-        };
-        dispatch(kClearBg);
-        dispatch(kDrawParticles);
-        sync(dev);
-        let path = outDir + "/frame_" + pad4(cellGet(f)) + ".ppm";
-        let _ = canvasSavePpm(canvas, path);
-        cellSet(f, cellGet(f) + 1)
+  let nFrames = 90;
+  let substeps = 25;
+  let f = cellNew(0);
+  while (cellGet(f) < nFrames) {
+    let s = cellNew(0);
+    while (cellGet(s) < substeps) {
+      dispatch(kClearGrid);
+      dispatch(kP2g);
+      dispatch(kGridOp);
+      dispatch(kG2p);
+      cellSet(s, cellGet(s) + 1)
     };
-    printLn("Rendered " + intToStr(nFrames) + " MPM88 frames to " + outDir)
+    dispatch(kClearBg);
+    dispatch(kDrawParticles);
+    sync(dev);
+    let path = outDir + "/frame_" + pad4(cellGet(f)) + ".ppm";
+    let _ = canvasSavePpm(canvas, path);
+    cellSet(f, cellGet(f) + 1)
+  };
+  printLn("Rendered " + intToStr(nFrames) + " MPM88 frames to " + outDir)
 }

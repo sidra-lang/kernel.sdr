@@ -11,7 +11,7 @@ use std.option.{Option, Some, None}
 use std.str.intToStr
 use kernel.device.{Device, rawBufSyncToHost, rawBufHostPtr}
 use kernel.edsl.{
-    ExprF, ExprI, f32, i32, f2i, kClampF, bitOr, shlI, geI, ltI, andB, ifThen, forRange
+  ExprF, ExprI, f32, i32, f2i, kClampF, bitOr, shlI, geI, ltI, andB, ifThen, forRange
 }
 use kernel.field.{FieldI, HandleI, field1DI, fieldZeroI, useFieldI, write1I}
 
@@ -25,112 +25,112 @@ def c_fclose(fp: Ptr): Int = i32ToInt(c_raw_fclose(fp))
 // ============================================================================
 
 pub data Canvas {
-    dev: Device,
-    width: Int,
-    height: Int,
-    pixels: FieldI,
+  dev: Device,
+  width: Int,
+  height: Int,
+  pixels: FieldI,
 }
 
 pub def canvasNew(dev: Device, width: Int, height: Int): Canvas =
-    Canvas {
-        dev: dev,
-        width: width,
-        height: height,
-        pixels: field1DI(dev, width * height),
-    }
+  Canvas {
+    dev: dev,
+    width: width,
+    height: height,
+    pixels: field1DI(dev, width * height),
+  }
 
 pub def canvasClearHost(c: Canvas): Void = fieldZeroI(c.pixels)
 
 pub data CanvasHandle {
-    width: Int,
-    height: Int,
-    pixH: HandleI,
+  width: Int,
+  height: Int,
+  pixH: HandleI,
 }
 
 pub def useCanvas(c: Canvas): CanvasHandle =
-    CanvasHandle {
-        width: c.width,
-        height: c.height,
-        pixH: useFieldI(c.pixels),
-    }
+  CanvasHandle {
+    width: c.width,
+    height: c.height,
+    pixH: useFieldI(c.pixels),
+  }
 
 // Pack normalized [0, 1] RGB floats into little-endian RGBA8888 (`0xFF000000 | b<<16 | g<<8 | r`).
 pub verified def packRgb(r: ExprF, g: ExprF, b: ExprF): ExprI = {
-    let ri = f2i(kClampF(r, f32(0.0), f32(1.0)) * 255.0);
-    let gi = f2i(kClampF(g, f32(0.0), f32(1.0)) * 255.0);
-    let bi = f2i(kClampF(b, f32(0.0), f32(1.0)) * 255.0);
-    let rg = bitOr(ri, shlI(gi, i32(8)));
-    let rgb = bitOr(rg, shlI(bi, i32(16)));
-    bitOr(rgb, i32(-16777216))
+  let ri = f2i(kClampF(r, f32(0.0), f32(1.0)) * 255.0);
+  let gi = f2i(kClampF(g, f32(0.0), f32(1.0)) * 255.0);
+  let bi = f2i(kClampF(b, f32(0.0), f32(1.0)) * 255.0);
+  let rg = bitOr(ri, shlI(gi, i32(8)));
+  let rgb = bitOr(rg, shlI(bi, i32(16)));
+  bitOr(rgb, i32(-16777216))
 }
 
 pub verified def packRgbConst(r: Int, g: Int, b: Int): ExprI =
-    i32((-16777216) | ((b & 255) << 16) | ((g & 255) << 8) | (r & 255))
+  i32((-16777216) | ((b & 255) << 16) | ((g & 255) << 8) | (r & 255))
 
 // Bounds-checked pixel write (origin (0, 0) at bottom-left, flipped to top-left in buffer).
 pub def canvasSetPx(h: CanvasHandle, x: ExprI, y: ExprI, rgba: ExprI): Void = {
-    let inX = andB(geI(x, i32(0)), ltI(x, i32(h.width)));
-    let inY = andB(geI(y, i32(0)), ltI(y, i32(h.height)));
-    ifThen(andB(inX, inY), () -> {
-        let row = (h.height - 1) - y;
-        write1I(h.pixH, row * h.width + x, rgba)
-    })
+  let inX = andB(geI(x, i32(0)), ltI(x, i32(h.width)));
+  let inY = andB(geI(y, i32(0)), ltI(y, i32(h.height)));
+  ifThen(andB(inX, inY), () -> {
+    let row = (h.height - 1) - y;
+    write1I(h.pixH, row * h.width + x, rgba)
+  })
 }
 
 // Draw a filled circular disk of radius `rad` centered at (cx, cy) (ideal for MPM particles!).
 pub def canvasDrawDisk(h: CanvasHandle, cx: ExprI, cy: ExprI, rad: Int, rgba: ExprI): Void = {
-    let r2 = rad * rad;
-    forRange(-rad, rad + 1, (dy) -> {
-        forRange(-rad, rad + 1, (dx) -> {
-            ifThen(ltI(dx * dx + dy * dy, i32(r2 + 1)), () -> {
-                canvasSetPx(h, cx + dx, cy + dy, rgba)
-            })
-        })
+  let r2 = rad * rad;
+  forRange(-rad, rad + 1, (dy) -> {
+    forRange(-rad, rad + 1, (dx) -> {
+      ifThen(ltI(dx * dx + dy * dy, i32(r2 + 1)), () -> {
+        canvasSetPx(h, cx + dx, cy + dy, rgba)
+      })
     })
+  })
 }
 
 verified def safeStrByteAt(s: String, idx: Int): Int =
-    if (idx >= 0 && idx < strLen(s)) strByteAt(s, idx) else 0
+  if (idx >= 0 && idx < strLen(s)) strByteAt(s, idx) else 0
 
 // Fast binary PPM (P6) export directly from Unified Memory Canvas (zero intermediate string allocs).
 pub def canvasSavePpm(c: Canvas, path: String): Bool = {
-    rawBufSyncToHost(c.pixels.buf);
-    match c_fopen(path, "wb") {
-        None -> false,
-        Some(fp) -> {
-            let hdr = "P6\n" + intToStr(c.width) + " " + intToStr(c.height) + "\n255\n";
-            let hdrLen = strLen(hdr);
-            sys.ffi.withStack(64, (hSp) -> {
-                let hi = cellNew(0);
-                while (cellGet(hi) < hdrLen) {
-                    sys.ffi.setByte(hSp, cellGet(hi), safeStrByteAt(hdr, cellGet(hi)));
-                    cellSet(hi, cellGet(hi) + 1)
-                };
-                let _ = c_fwrite(hSp, intToI64(1), intToI64(hdrLen), fp);
-                ()
-            });
-            let nPx = c.width * c.height;
-            let rgbBuf = foreignPtrAlloc(intToI64(nPx * 3));
-            withForeignPtr(rawBufHostPtr(c.pixels.buf), (srcSp) ->
-                withForeignPtr(rgbBuf, (dstSp) -> {
-                    let i = cellNew(0);
-                    while (cellGet(i) < nPx) {
-                        let idx = cellGet(i);
-                        let px = sys.ffi.readI32Le(srcSp, idx * 4);
-                        let o = idx * 3;
-                        sys.ffi.setByte(dstSp, o,     px & 255);
-                        sys.ffi.setByte(dstSp, o + 1, (px >> 8) & 255);
-                        sys.ffi.setByte(dstSp, o + 2, (px >> 16) & 255);
-                        cellSet(i, idx + 1)
-                    };
-                    let _ = c_fwrite(dstSp, intToI64(1), intToI64(nPx * 3), fp);
-                    ()
-                })
-            );
-            let _ = c_fclose(fp);
-            true
-        },
-    }
+  rawBufSyncToHost(c.pixels.buf);
+  match c_fopen(path, "wb") {
+    None -> false,
+    Some(fp) -> {
+      let hdr = "P6\n" + intToStr(c.width) + " " + intToStr(c.height) + "\n255\n";
+      let hdrLen = strLen(hdr);
+      sys.ffi.withStack(64, (hSp) -> {
+        let hi = cellNew(0);
+        while (cellGet(hi) < hdrLen) {
+          sys.ffi.setByte(hSp, cellGet(hi), safeStrByteAt(hdr, cellGet(hi)));
+          cellSet(hi, cellGet(hi) + 1)
+        };
+        let _ = c_fwrite(hSp, intToI64(1), intToI64(hdrLen), fp);
+        ()
+      });
+      let nPx = c.width * c.height;
+      let rgbBuf = foreignPtrAlloc(intToI64(nPx * 3));
+      withForeignPtr(rawBufHostPtr(c.pixels.buf), (srcSp) ->
+        withForeignPtr(rgbBuf, (dstSp) -> {
+          let i = cellNew(0);
+          while (cellGet(i) < nPx) {
+            let idx = cellGet(i);
+            let px = sys.ffi.readI32Le(srcSp, idx * 4);
+            let o = idx * 3;
+            sys.ffi.setByte(dstSp, o, px & 255);
+            sys.ffi.setByte(dstSp, o + 1, (px >> 8) & 255);
+            sys.ffi.setByte(dstSp, o + 2, (px >> 16) & 255);
+            cellSet(i, idx + 1)
+          };
+          let _ = c_fwrite(dstSp, intToI64(1), intToI64(nPx * 3), fp);
+          ()
+        })
+      );
+      let _ = c_fclose(fp);
+      true
+    },
+  }
 }
 
 // ============================================================================
@@ -150,12 +150,12 @@ extern "objc_msgSend" def g_msg1_v_o(obj: Ptr, sel: Ptr, a: Option Ptr): Void
 extern "objc_msgSend" def g_raw_msg1_v_i(obj: Ptr, sel: Ptr, a: Int32): Void
 extern "objc_msgSend" def g_msg1_str(obj: Ptr, sel: Ptr, s: String): Ptr
 extern "objc_msgSend" def g_raw_msg4_init_win(
-    obj: Ptr, sel: Ptr,
-    x: Float, y: Float, w: Float, h: Float,
-    styleMask: Int64, backing: Int64, deferFlag: Int32
+  obj: Ptr, sel: Ptr,
+  x: Float, y: Float, w: Float, h: Float,
+  styleMask: Int64, backing: Int64, deferFlag: Int32
 ): Ptr
 extern "objc_msgSend" def g_raw_msg4_next_event(
-    obj: Ptr, sel: Ptr, mask: Int64, untilDate: Option Ptr, mode: Ptr, dequeue: Int32
+  obj: Ptr, sel: Ptr, mask: Int64, untilDate: Option Ptr, mode: Ptr, dequeue: Int32
 ): Option Ptr
 
 extern "CGColorSpaceCreateDeviceRGB" def c_cg_rgb(): Ptr
@@ -163,107 +163,107 @@ extern "CGColorSpaceRelease" def c_cg_cs_release(cs: Ptr): Void
 extern "CGDataProviderCreateWithData" def c_cg_provider(info: Option Ptr, buf: local Ptr, size: Int64, releaseCb: Option Ptr): Ptr
 extern "CGDataProviderRelease" def c_cg_provider_release(p: Ptr): Void
 extern "CGImageCreate" def c_raw_cg_image_create(
-    w: Int64, h: Int64, bpc: Int64, bpp: Int64, bpr: Int64,
-    cs: Ptr, bitmapInfo: Int32, provider: Ptr,
-    decode: Option Ptr, shouldInterp: Int32, intent: Int32
+  w: Int64, h: Int64, bpc: Int64, bpp: Int64, bpr: Int64,
+  cs: Ptr, bitmapInfo: Int32, provider: Ptr,
+  decode: Option Ptr, shouldInterp: Int32, intent: Int32
 ): Ptr
 extern "CGImageRelease" def c_cg_image_release(img: Ptr): Void
 
 def g_msg0_i(obj: Ptr, sel: Ptr): Int = i32ToInt(g_raw_msg0_i(obj, sel))
 def g_msg1_v_i(obj: Ptr, sel: Ptr, a: Int): Void = g_raw_msg1_v_i(obj, sel, intToI32(a))
 def g_msg4_init_win(
-    obj: Ptr, sel: Ptr,
-    x: Float, y: Float, w: Float, h: Float,
-    styleMask: Int64, backing: Int64, deferFlag: Int
+  obj: Ptr, sel: Ptr,
+  x: Float, y: Float, w: Float, h: Float,
+  styleMask: Int64, backing: Int64, deferFlag: Int
 ): Ptr = g_raw_msg4_init_win(obj, sel, x, y, w, h, styleMask, backing, intToI32(deferFlag))
 def g_msg4_next_event(
-    obj: Ptr, sel: Ptr, mask: Int64, untilDate: Option Ptr, mode: Ptr, dequeue: Int
+  obj: Ptr, sel: Ptr, mask: Int64, untilDate: Option Ptr, mode: Ptr, dequeue: Int
 ): Option Ptr = g_raw_msg4_next_event(obj, sel, mask, untilDate, mode, intToI32(dequeue))
 def c_cg_image_create(
-    w: Int64, h: Int64, bpc: Int64, bpp: Int64, bpr: Int64,
-    cs: Ptr, bitmapInfo: Int, provider: Ptr,
-    decode: Option Ptr, shouldInterp: Int, intent: Int
+  w: Int64, h: Int64, bpc: Int64, bpp: Int64, bpr: Int64,
+  cs: Ptr, bitmapInfo: Int, provider: Ptr,
+  decode: Option Ptr, shouldInterp: Int, intent: Int
 ): Ptr = c_raw_cg_image_create(
-    w, h, bpc, bpp, bpr,
-    cs, intToI32(bitmapInfo), provider,
-    decode, intToI32(shouldInterp), intToI32(intent)
+  w, h, bpc, bpp, bpr,
+  cs, intToI32(bitmapInfo), provider,
+  decode, intToI32(shouldInterp), intToI32(intent)
 )
 
 pub data GuiWindow {
-    app: Ptr,
-    window: Ptr,
-    layer: Ptr,
-    colorSpace: Ptr,
-    width: Int,
-    height: Int,
+  app: Ptr,
+  window: Ptr,
+  layer: Ptr,
+  colorSpace: Ptr,
+  width: Int,
+  height: Int,
 }
 
 def gNsStr(s: String): Ptr =
-    g_msg1_str(g_objc_class("NSString"), g_sel("stringWithUTF8String:"), s)
+  g_msg1_str(g_objc_class("NSString"), g_sel("stringWithUTF8String:"), s)
 
 // Open a native macOS window backed by a CALayer for 60fps Unified Memory Canvas presentation.
 pub def guiOpen(title: String, width: Int, height: Int): GuiWindow = {
-    let pool = g_pool_push();
-    let app = g_msg0(g_objc_class("NSApplication"), g_sel("sharedApplication"));
-    g_msg1_v_i(app, g_sel("setActivationPolicy:"), 0);
+  let pool = g_pool_push();
+  let app = g_msg0(g_objc_class("NSApplication"), g_sel("sharedApplication"));
+  g_msg1_v_i(app, g_sel("setActivationPolicy:"), 0);
 
-    let winAlloc = g_msg0(g_objc_class("NSWindow"), g_sel("alloc"));
-    // styleMask = Titled(1) | Closable(2) | Miniaturizable(4) = 7; backing = Buffered(2)
-    let win = g_msg4_init_win(
-        winAlloc,
-        g_sel("initWithContentRect:styleMask:backing:defer:"),
-        120.0, 120.0, intToFloat(width), intToFloat(height),
-        intToI64(7), intToI64(2), 0
-    );
-    g_msg1_v_p(win, g_sel("setTitle:"), gNsStr(title));
-    let view = g_msg0(win, g_sel("contentView"));
-    g_msg1_v_i(view, g_sel("setWantsLayer:"), 1);
-    let layer = g_msg0(view, g_sel("layer"));
-    g_msg1_v_o(win, g_sel("makeKeyAndOrderFront:"), None);
-    g_msg1_v_i(app, g_sel("activateIgnoringOtherApps:"), 1);
-    let cs = c_cg_rgb();
-    g_pool_pop(pool);
-    GuiWindow { app: app, window: win, layer: layer, colorSpace: cs, width: width, height: height }
+  let winAlloc = g_msg0(g_objc_class("NSWindow"), g_sel("alloc"));
+  // styleMask = Titled(1) | Closable(2) | Miniaturizable(4) = 7; backing = Buffered(2)
+  let win = g_msg4_init_win(
+    winAlloc,
+    g_sel("initWithContentRect:styleMask:backing:defer:"),
+    120.0, 120.0, intToFloat(width), intToFloat(height),
+    intToI64(7), intToI64(2), 0
+  );
+  g_msg1_v_p(win, g_sel("setTitle:"), gNsStr(title));
+  let view = g_msg0(win, g_sel("contentView"));
+  g_msg1_v_i(view, g_sel("setWantsLayer:"), 1);
+  let layer = g_msg0(view, g_sel("layer"));
+  g_msg1_v_o(win, g_sel("makeKeyAndOrderFront:"), None);
+  g_msg1_v_i(app, g_sel("activateIgnoringOtherApps:"), 1);
+  let cs = c_cg_rgb();
+  g_pool_pop(pool);
+  GuiWindow { app: app, window: win, layer: layer, colorSpace: cs, width: width, height: height }
 }
 
 // Present a Unified Memory Canvas frame directly to the macOS window's CALayer.
 pub def guiPresent(win: GuiWindow, canvas: Canvas): Void = {
-    rawBufSyncToHost(canvas.pixels.buf);
-    let pool = g_pool_push();
-    let w64 = intToI64(canvas.width);
-    let h64 = intToI64(canvas.height);
-    let bpr = w64 * intToI64(4);
-    let nbytes = bpr * h64;
-    withForeignPtr(rawBufHostPtr(canvas.pixels.buf), (sp) -> {
-        let prov = c_cg_provider(None, sp, nbytes, None);
-        // kCGBitmapByteOrder32Big(0) | kCGImageAlphaNoneSkipLast(5) -> RGBA8888 matches packRgb!
-        let img = c_cg_image_create(
-            w64, h64, intToI64(8), intToI64(32), bpr,
-            win.colorSpace, 5, prov, None, 0, 0
-        );
-        g_msg1_v_p(win.layer, g_sel("setContents:"), img);
-        c_cg_image_release(img);
-        c_cg_provider_release(prov)
-    });
-    g_pool_pop(pool)
+  rawBufSyncToHost(canvas.pixels.buf);
+  let pool = g_pool_push();
+  let w64 = intToI64(canvas.width);
+  let h64 = intToI64(canvas.height);
+  let bpr = w64 * intToI64(4);
+  let nbytes = bpr * h64;
+  withForeignPtr(rawBufHostPtr(canvas.pixels.buf), (sp) -> {
+    let prov = c_cg_provider(None, sp, nbytes, None);
+    // kCGBitmapByteOrder32Big(0) | kCGImageAlphaNoneSkipLast(5) -> RGBA8888 matches packRgb!
+    let img = c_cg_image_create(
+      w64, h64, intToI64(8), intToI64(32), bpr,
+      win.colorSpace, 5, prov, None, 0, 0
+    );
+    g_msg1_v_p(win.layer, g_sel("setContents:"), img);
+    c_cg_image_release(img);
+    c_cg_provider_release(prov)
+  });
+  g_pool_pop(pool)
 }
 
 // Drain pending macOS UI events and return `true` while the window remains open.
 pub def guiPoll(win: GuiWindow): Bool = {
-    let pool = g_pool_push();
-    let defaultMode = gNsStr("kCFRunLoopDefaultMode");
-    let keepLoop = cellNew(true);
-    while (cellGet(keepLoop)) {
-        match g_msg4_next_event(
-            win.app,
-            g_sel("nextEventMatchingMask:untilDate:inMode:dequeue:"),
-            intToI64(-1), None, defaultMode, 1
-        ) {
-            None -> cellSet(keepLoop, false),
-            Some(ev) -> g_msg1_v_p(win.app, g_sel("sendEvent:"), ev),
-        }
-    };
-    let visible = g_msg0_i(win.window, g_sel("isVisible"));
-    g_pool_pop(pool);
-    visible != 0
+  let pool = g_pool_push();
+  let defaultMode = gNsStr("kCFRunLoopDefaultMode");
+  let keepLoop = cellNew(true);
+  while (cellGet(keepLoop)) {
+    match g_msg4_next_event(
+      win.app,
+      g_sel("nextEventMatchingMask:untilDate:inMode:dequeue:"),
+      intToI64(-1), None, defaultMode, 1
+    ) {
+      None -> cellSet(keepLoop, false),
+      Some(ev) -> g_msg1_v_p(win.app, g_sel("sendEvent:"), ev),
+    }
+  };
+  let visible = g_msg0_i(win.window, g_sel("isVisible"));
+  g_pool_pop(pool);
+  visible != 0
 }

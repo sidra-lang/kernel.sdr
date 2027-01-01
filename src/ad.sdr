@@ -16,156 +16,156 @@ use std.vec.{Vec, vecNew, vecPush, vecLen, vecGet}
 use std.str.intToStr
 use kernel.ir.f32ToBits
 use kernel.ir.{
-    KernelIR, KBuilder, LaunchMode, LaunchElements,
-    ScalarTy, TyF32, TyI32, TyBool, TyF16, TyBF16,
-    UnaryOp, OpNeg, OpAbs, OpSqrt, OpRsqrt, OpExp, OpLog, OpSin, OpCos, OpTanh, OpFloor, OpCeil, OpI2F, OpF2I, OpNot,
-    BinOp, OpAdd, OpSub, OpMul, OpDiv, OpLt, OpLe, OpGt, OpGe, OpMin, OpMax, OpAtan2,
-    AtomicOp, AtomAdd, RvAtomicLoad, RvAtomicFetchI, RvAtomicCasI, SStorageBarrier, SAtomicStore,
-    RVal, RvScalarF32, RvLitI32, RvUnary, RvBinary, RvSelect, RvLoadLocal, RvLoadBuf,
-    RvLoadShared, RvWarpReduceSum, RvWarpReduceMax,
-    Stmt, SLet, SAlloca, SStoreLocal, SStoreBuf, SStoreShared, SAtomic, SIf, SFor, SWhile, SBarrier,
-    STileFill, STileLoad, STileStore, STileMma, STileBin, STileBinScalar, STileUnary, STileRowReduce, STileRowBin,
-    builderNew, builderCurrentBlock, builderFinish
+  KernelIR, KBuilder, LaunchMode, LaunchElements,
+  ScalarTy, TyF32, TyI32, TyBool, TyF16, TyBF16,
+  UnaryOp, OpNeg, OpAbs, OpSqrt, OpRsqrt, OpExp, OpLog, OpSin, OpCos, OpTanh, OpFloor, OpCeil, OpI2F, OpF2I, OpNot,
+  BinOp, OpAdd, OpSub, OpMul, OpDiv, OpLt, OpLe, OpGt, OpGe, OpMin, OpMax, OpAtan2,
+  AtomicOp, AtomAdd, RvAtomicLoad, RvAtomicFetchI, RvAtomicCasI, SStorageBarrier, SAtomicStore,
+  RVal, RvScalarF32, RvLitI32, RvUnary, RvBinary, RvSelect, RvLoadLocal, RvLoadBuf,
+  RvLoadShared, RvWarpReduceSum, RvWarpReduceMax,
+  Stmt, SLet, SAlloca, SStoreLocal, SStoreBuf, SStoreShared, SAtomic, SIf, SFor, SWhile, SBarrier,
+  STileFill, STileLoad, STileStore, STileMma, STileBin, STileBinScalar, STileUnary, STileRowReduce, STileRowBin,
+  builderNew, builderCurrentBlock, builderFinish
 }
 
 data AdCtx {
-    nb: Int,
-    nextId: Cell Int,
-    nextVar: Cell Int,
-    adjVarBase: Int,        // adjoint varId for primal SSA v<id> is adjVarBase + id
-    localAdjBase: Int,      // adjoint varId for primal local l<vid> is localAdjBase + vid
-    varTys: Vec ScalarTy,   // type of each primal local vid (0 .. maxVar-1)
-    scalarBits: Vec Int,    // shared uniform table (appends AD constants)
-    zeroSlot: Int,
-    oneSlot: Int,
-    twoSlot: Int,
-    negHalfSlot: Int,
-    epsSlot: Int,
+  nb: Int,
+  nextId: Cell Int,
+  nextVar: Cell Int,
+  adjVarBase: Int, // adjoint varId for primal SSA v<id> is adjVarBase + id
+  localAdjBase: Int, // adjoint varId for primal local l<vid> is localAdjBase + vid
+  varTys: Vec ScalarTy, // type of each primal local vid (0 .. maxVar-1)
+  scalarBits: Vec Int, // shared uniform table (appends AD constants)
+  zeroSlot: Int,
+  oneSlot: Int,
+  twoSlot: Int,
+  negHalfSlot: Int,
+  epsSlot: Int,
 }
 
 verified def isFloatStorageTy(ty: ScalarTy): Bool
-    ensures r -> r <==> match ty { TyF32 -> true, TyF16 -> true, TyBF16 -> true, _ -> false }
+  ensures r -> r <==> match ty { TyF32 -> true, TyF16 -> true, TyBF16 -> true, _ -> false }
 = match ty {
-    TyF32 -> true,
-    TyF16 -> true,
-    TyBF16 -> true,
-    _ -> false,
+  TyF32 -> true,
+  TyF16 -> true,
+  TyBF16 -> true,
+  _ -> false,
 }
 
 verified def vecContainsInt(xs: Vec Int, target: Int): Bool = {
-    let found = cellNew(false);
-    let i = cellNew(0);
-    while (cellGet(i) < vecLen(xs) && !cellGet(found)) {
-        match vecGet(xs, cellGet(i)) {
-            Some(v) -> if (v == target) cellSet(found, true) else (),
-            None -> (),
-        };
-        cellSet(i, cellGet(i) + 1)
+  let found = cellNew(false);
+  let i = cellNew(0);
+  while (cellGet(i) < vecLen(xs) && !cellGet(found)) {
+    match vecGet(xs, cellGet(i)) {
+      Some(v) -> if (v == target) cellSet(found, true) else (),
+      None -> (),
     };
-    cellGet(found)
+    cellSet(i, cellGet(i) + 1)
+  };
+  cellGet(found)
 }
 
 verified def pushUniqueInt(xs: Vec Int, v: Int): Void =
-    if (vecContainsInt(xs, v)) () else vecPush(xs, v)
+  if (vecContainsInt(xs, v)) () else vecPush(xs, v)
 
 // ============================================================================
 // Differentiability Verifier (fail loud instead of silent wrong gradients!)
 // ============================================================================
 
 verified def checkStmtsDiff(stmts: Vec Stmt, readSlots: Vec Int, storeSlots: Vec Int): Option String = {
-    let err: Cell (Option String) = cellNew(None);
-    let n = vecLen(stmts);
-    let i = cellNew(0);
-    while (cellGet(i) < n && match cellGet(err) { None -> true, Some(_) -> false }) {
-        match vecGet(stmts, cellGet(i)) {
-            Some(st) -> match st {
-                SWhile(_, _, _) ->
-                    cellSet(err, Some("whileLoop is not supported by reverse-mode AD")),
-                SStorageBarrier -> err <- Some("storageBarrier is not supported by reverse-mode AD"),
-                SAtomicStore(_, _, _, _) -> err <- Some("atomicStore is not supported by reverse-mode AD"),
-                SBarrier ->
-                    cellSet(err, Some("barrier() is not supported by reverse-mode AD")),
-                STileFill(_, _) -> cellSet(err, Some("tile ops are not yet supported by reverse-mode AD")),
-                STileLoad(_, _, _, _, _, _, _, _, _) -> cellSet(err, Some("tile ops are not yet supported by reverse-mode AD")),
-                STileStore(_, _, _, _, _, _, _, _) -> cellSet(err, Some("tile ops are not yet supported by reverse-mode AD")),
-                STileMma(_, _, _, _) -> cellSet(err, Some("tile ops are not yet supported by reverse-mode AD")),
-                STileBin(_, _, _, _) -> cellSet(err, Some("tile ops are not yet supported by reverse-mode AD")),
-                STileBinScalar(_, _, _, _) -> cellSet(err, Some("tile ops are not yet supported by reverse-mode AD")),
-                STileUnary(_, _, _) -> cellSet(err, Some("tile ops are not yet supported by reverse-mode AD")),
-                STileRowReduce(_, _, _) -> cellSet(err, Some("tile ops are not yet supported by reverse-mode AD")),
-                STileRowBin(_, _, _, _) -> cellSet(err, Some("tile ops are not yet supported by reverse-mode AD")),
-                SStoreShared(_, _, _, _) ->
-                    cellSet(err, Some("shared memory write is not supported by reverse-mode AD")),
-                SAtomic(op, _, ty, _, _) ->
-                    if (op != AtomAdd) cellSet(err, Some("only atomicAdd is supported by reverse-mode AD"))
-                    else if (!isFloatStorageTy(ty) && ty != TyI32) cellSet(err, Some("unsupported atomic type in reverse-mode AD"))
-                    else (),
-                SStoreBuf(slot, ty, _, _) ->
-                    if (isFloatStorageTy(ty)) pushUniqueInt(storeSlots, slot) else (),
-                SIf(_, tb, eb) -> match checkStmtsDiff(tb, readSlots, storeSlots) {
-                    Some(e) -> cellSet(err, Some(e)),
-                    None -> cellSet(err, checkStmtsDiff(eb, readSlots, storeSlots)),
-                },
-                SFor(_, _, _, _, body) ->
-                    cellSet(err, checkStmtsDiff(body, readSlots, storeSlots)),
-                SLet(_, ty, rv) -> match rv {
-                    RvAtomicLoad(_, _, _) -> err <- Some("atomicLoad cannot be replayed by reverse-mode AD"),
-                    RvAtomicFetchI(_, _, _, _) -> err <- Some("atomic fetch cannot be replayed by reverse-mode AD"),
-                    RvAtomicCasI(_, _, _, _) -> err <- Some("atomic CAS cannot be replayed by reverse-mode AD"),
-                    RvLoadBuf(slot, bty, _) ->
-                        if (isFloatStorageTy(bty)) pushUniqueInt(readSlots, slot) else (),
-                    RvLoadShared(_, _, _) ->
-                        cellSet(err, Some("shared memory read is not supported by reverse-mode AD")),
-                    RvWarpReduceSum(_) ->
-                        cellSet(err, Some("warpReduceSum is not supported by reverse-mode AD")),
-                    RvWarpReduceMax(_) ->
-                        cellSet(err, Some("warpReduceMax is not supported by reverse-mode AD")),
-                    RvUnary(op, _) ->
-                        if (ty == TyF32) match op {
-                            OpNeg -> (), OpAbs -> (), OpSqrt -> (), OpRsqrt -> (),
-                            OpExp -> (), OpLog -> (), OpSin -> (), OpCos -> (), OpTanh -> (),
-                            OpI2F -> (),
-                            _ -> cellSet(err, Some("unsupported float unary op (floor/ceil) in reverse-mode AD")),
-                        } else (),
-                    RvBinary(op, _, _) ->
-                        if (ty == TyF32) match op {
-                            OpAdd -> (), OpSub -> (), OpMul -> (), OpDiv -> (),
-                            OpMin -> (), OpMax -> (), OpAtan2 -> (),
-                            _ -> cellSet(err, Some("unsupported float binary op in reverse-mode AD")),
-                        } else (),
-                    _ -> (),
-                },
-                _ -> (),
-            },
-            None -> (),
-        };
-        cellSet(i, cellGet(i) + 1)
+  let err: Cell (Option String) = cellNew(None);
+  let n = vecLen(stmts);
+  let i = cellNew(0);
+  while (cellGet(i) < n && match cellGet(err) { None -> true, Some(_) -> false }) {
+    match vecGet(stmts, cellGet(i)) {
+      Some(st) -> match st {
+        SWhile(_, _, _) ->
+          cellSet(err, Some("whileLoop is not supported by reverse-mode AD")),
+        SStorageBarrier -> err <- Some("storageBarrier is not supported by reverse-mode AD"),
+        SAtomicStore(_, _, _, _) -> err <- Some("atomicStore is not supported by reverse-mode AD"),
+        SBarrier ->
+          cellSet(err, Some("barrier() is not supported by reverse-mode AD")),
+        STileFill(_, _) -> cellSet(err, Some("tile ops are not yet supported by reverse-mode AD")),
+        STileLoad(_, _, _, _, _, _, _, _, _) -> cellSet(err, Some("tile ops are not yet supported by reverse-mode AD")),
+        STileStore(_, _, _, _, _, _, _, _) -> cellSet(err, Some("tile ops are not yet supported by reverse-mode AD")),
+        STileMma(_, _, _, _) -> cellSet(err, Some("tile ops are not yet supported by reverse-mode AD")),
+        STileBin(_, _, _, _) -> cellSet(err, Some("tile ops are not yet supported by reverse-mode AD")),
+        STileBinScalar(_, _, _, _) -> cellSet(err, Some("tile ops are not yet supported by reverse-mode AD")),
+        STileUnary(_, _, _) -> cellSet(err, Some("tile ops are not yet supported by reverse-mode AD")),
+        STileRowReduce(_, _, _) -> cellSet(err, Some("tile ops are not yet supported by reverse-mode AD")),
+        STileRowBin(_, _, _, _) -> cellSet(err, Some("tile ops are not yet supported by reverse-mode AD")),
+        SStoreShared(_, _, _, _) ->
+          cellSet(err, Some("shared memory write is not supported by reverse-mode AD")),
+        SAtomic(op, _, ty, _, _) ->
+          if (op != AtomAdd) cellSet(err, Some("only atomicAdd is supported by reverse-mode AD"))
+          else if (!isFloatStorageTy(ty) && ty != TyI32) cellSet(err, Some("unsupported atomic type in reverse-mode AD"))
+          else (),
+        SStoreBuf(slot, ty, _, _) ->
+          if (isFloatStorageTy(ty)) pushUniqueInt(storeSlots, slot) else (),
+        SIf(_, tb, eb) -> match checkStmtsDiff(tb, readSlots, storeSlots) {
+          Some(e) -> cellSet(err, Some(e)),
+          None -> cellSet(err, checkStmtsDiff(eb, readSlots, storeSlots)),
+        },
+        SFor(_, _, _, _, body) ->
+          cellSet(err, checkStmtsDiff(body, readSlots, storeSlots)),
+        SLet(_, ty, rv) -> match rv {
+          RvAtomicLoad(_, _, _) -> err <- Some("atomicLoad cannot be replayed by reverse-mode AD"),
+          RvAtomicFetchI(_, _, _, _) -> err <- Some("atomic fetch cannot be replayed by reverse-mode AD"),
+          RvAtomicCasI(_, _, _, _) -> err <- Some("atomic CAS cannot be replayed by reverse-mode AD"),
+          RvLoadBuf(slot, bty, _) ->
+            if (isFloatStorageTy(bty)) pushUniqueInt(readSlots, slot) else (),
+          RvLoadShared(_, _, _) ->
+            cellSet(err, Some("shared memory read is not supported by reverse-mode AD")),
+          RvWarpReduceSum(_) ->
+            cellSet(err, Some("warpReduceSum is not supported by reverse-mode AD")),
+          RvWarpReduceMax(_) ->
+            cellSet(err, Some("warpReduceMax is not supported by reverse-mode AD")),
+          RvUnary(op, _) ->
+            if (ty == TyF32) match op {
+              OpNeg -> (), OpAbs -> (), OpSqrt -> (), OpRsqrt -> (),
+              OpExp -> (), OpLog -> (), OpSin -> (), OpCos -> (), OpTanh -> (),
+              OpI2F -> (),
+              _ -> cellSet(err, Some("unsupported float unary op (floor/ceil) in reverse-mode AD")),
+            } else (),
+          RvBinary(op, _, _) ->
+            if (ty == TyF32) match op {
+              OpAdd -> (), OpSub -> (), OpMul -> (), OpDiv -> (),
+              OpMin -> (), OpMax -> (), OpAtan2 -> (),
+              _ -> cellSet(err, Some("unsupported float binary op in reverse-mode AD")),
+            } else (),
+          _ -> (),
+        },
+        _ -> (),
+      },
+      None -> (),
     };
-    cellGet(err)
+    cellSet(i, cellGet(i) + 1)
+  };
+  cellGet(err)
 }
 
 // Returns `None` if `ir` is sound for reverse-mode AD, or `Some(reason)` if unsupported.
 pub verified def checkDifferentiable(ir: KernelIR): Option String = {
-    let readSlots: Vec Int = vecNew();
-    let storeSlots: Vec Int = vecNew();
-    match checkStmtsDiff(ir.body, readSlots, storeSlots) {
-        Some(e) -> Some(e),
-        None -> {
-            let aliasErr: Cell (Option String) = cellNew(None);
-            let i = cellNew(0);
-            while (cellGet(i) < vecLen(storeSlots) && match cellGet(aliasErr) { None -> true, Some(_) -> false }) {
-                match vecGet(storeSlots, cellGet(i)) {
-                    Some(slot) ->
-                        if (vecContainsInt(readSlots, slot))
-                            cellSet(aliasErr, Some("in-place read+write on buffer slot " + intToStr(slot) + " is not supported by reverse-mode AD"))
-                        else (),
-                    None -> (),
-                };
-                cellSet(i, cellGet(i) + 1)
-            };
-            cellGet(aliasErr)
-        },
-    }
+  let readSlots: Vec Int = vecNew();
+  let storeSlots: Vec Int = vecNew();
+  match checkStmtsDiff(ir.body, readSlots, storeSlots) {
+    Some(e) -> Some(e),
+    None -> {
+      let aliasErr: Cell (Option String) = cellNew(None);
+      let i = cellNew(0);
+      while (cellGet(i) < vecLen(storeSlots) && match cellGet(aliasErr) { None -> true, Some(_) -> false }) {
+        match vecGet(storeSlots, cellGet(i)) {
+          Some(slot) ->
+            if (vecContainsInt(readSlots, slot))
+              cellSet(aliasErr, Some("in-place read+write on buffer slot " + intToStr(slot) + " is not supported by reverse-mode AD"))
+            else (),
+          None -> (),
+        };
+        cellSet(i, cellGet(i) + 1)
+      };
+      cellGet(aliasErr)
+    },
+  }
 }
 
 // ============================================================================
@@ -173,498 +173,498 @@ pub verified def checkDifferentiable(ir: KernelIR): Option String = {
 // ============================================================================
 
 verified def maxSsaIdInStmts(stmts: Vec Stmt, cur: Int): Int = {
-    let best = cellNew(cur);
-    let n = vecLen(stmts);
-    let i = cellNew(0);
-    while (cellGet(i) < n) {
-        match vecGet(stmts, cellGet(i)) {
-            Some(st) -> match st {
-                SLet(id, _, _) -> if (id + 1 > cellGet(best)) cellSet(best, id + 1) else (),
-                SIf(_, tb, eb) -> {
-                    let b1 = maxSsaIdInStmts(tb, cellGet(best));
-                    cellSet(best, maxSsaIdInStmts(eb, b1))
-                },
-                SFor(_, _, _, _, body) -> cellSet(best, maxSsaIdInStmts(body, cellGet(best))),
-                SWhile(cs, _, body) -> {
-                    let b1 = maxSsaIdInStmts(cs, cellGet(best));
-                    cellSet(best, maxSsaIdInStmts(body, b1))
-                },
-                _ -> (),
-            },
-            None -> (),
-        };
-        cellSet(i, cellGet(i) + 1)
+  let best = cellNew(cur);
+  let n = vecLen(stmts);
+  let i = cellNew(0);
+  while (cellGet(i) < n) {
+    match vecGet(stmts, cellGet(i)) {
+      Some(st) -> match st {
+        SLet(id, _, _) -> if (id + 1 > cellGet(best)) cellSet(best, id + 1) else (),
+        SIf(_, tb, eb) -> {
+          let b1 = maxSsaIdInStmts(tb, cellGet(best));
+          cellSet(best, maxSsaIdInStmts(eb, b1))
+        },
+        SFor(_, _, _, _, body) -> cellSet(best, maxSsaIdInStmts(body, cellGet(best))),
+        SWhile(cs, _, body) -> {
+          let b1 = maxSsaIdInStmts(cs, cellGet(best));
+          cellSet(best, maxSsaIdInStmts(body, b1))
+        },
+        _ -> (),
+      },
+      None -> (),
     };
-    cellGet(best)
+    cellSet(i, cellGet(i) + 1)
+  };
+  cellGet(best)
 }
 
 verified def maxVarIdInStmts(stmts: Vec Stmt, cur: Int): Int = {
-    let best = cellNew(cur);
-    let n = vecLen(stmts);
-    let i = cellNew(0);
-    while (cellGet(i) < n) {
-        match vecGet(stmts, cellGet(i)) {
-            Some(st) -> match st {
-                SAlloca(vid, _, _) -> if (vid + 1 > cellGet(best)) cellSet(best, vid + 1) else (),
-                SIf(_, tb, eb) -> {
-                    let b1 = maxVarIdInStmts(tb, cellGet(best));
-                    cellSet(best, maxVarIdInStmts(eb, b1))
-                },
-                SFor(iv, _, _, _, body) -> {
-                    if (iv + 1 > cellGet(best)) cellSet(best, iv + 1) else ();
-                    cellSet(best, maxVarIdInStmts(body, cellGet(best)))
-                },
-                SWhile(cs, _, body) -> {
-                    let b1 = maxVarIdInStmts(cs, cellGet(best));
-                    cellSet(best, maxVarIdInStmts(body, b1))
-                },
-                _ -> (),
-            },
-            None -> (),
-        };
-        cellSet(i, cellGet(i) + 1)
+  let best = cellNew(cur);
+  let n = vecLen(stmts);
+  let i = cellNew(0);
+  while (cellGet(i) < n) {
+    match vecGet(stmts, cellGet(i)) {
+      Some(st) -> match st {
+        SAlloca(vid, _, _) -> if (vid + 1 > cellGet(best)) cellSet(best, vid + 1) else (),
+        SIf(_, tb, eb) -> {
+          let b1 = maxVarIdInStmts(tb, cellGet(best));
+          cellSet(best, maxVarIdInStmts(eb, b1))
+        },
+        SFor(iv, _, _, _, body) -> {
+          if (iv + 1 > cellGet(best)) cellSet(best, iv + 1) else ();
+          cellSet(best, maxVarIdInStmts(body, cellGet(best)))
+        },
+        SWhile(cs, _, body) -> {
+          let b1 = maxVarIdInStmts(cs, cellGet(best));
+          cellSet(best, maxVarIdInStmts(body, b1))
+        },
+        _ -> (),
+      },
+      None -> (),
     };
-    cellGet(best)
+    cellSet(i, cellGet(i) + 1)
+  };
+  cellGet(best)
 }
 
 verified def recordVarTys(stmts: Vec Stmt, varTys: Vec ScalarTy): Void = {
-    let n = vecLen(stmts);
-    let i = cellNew(0);
-    while (cellGet(i) < n) {
-        match vecGet(stmts, cellGet(i)) {
-            Some(st) -> match st {
-                SAlloca(vid, ty, _) ->
-                    if (vid >= 0 && vid < vecLen(varTys)) std.vec.vecSet(varTys, vid, ty) else (),
-                SIf(_, tb, eb) -> { recordVarTys(tb, varTys); recordVarTys(eb, varTys) },
-                SFor(iv, _, _, _, body) -> {
-                    if (iv >= 0 && iv < vecLen(varTys)) std.vec.vecSet(varTys, iv, TyI32) else ();
-                    recordVarTys(body, varTys)
-                },
-                SWhile(cs, _, body) -> { recordVarTys(cs, varTys); recordVarTys(body, varTys) },
-                _ -> (),
-            },
-            None -> (),
-        };
-        cellSet(i, cellGet(i) + 1)
-    }
+  let n = vecLen(stmts);
+  let i = cellNew(0);
+  while (cellGet(i) < n) {
+    match vecGet(stmts, cellGet(i)) {
+      Some(st) -> match st {
+        SAlloca(vid, ty, _) ->
+          if (vid >= 0 && vid < vecLen(varTys)) std.vec.vecSet(varTys, vid, ty) else (),
+        SIf(_, tb, eb) -> { recordVarTys(tb, varTys); recordVarTys(eb, varTys) },
+        SFor(iv, _, _, _, body) -> {
+          if (iv >= 0 && iv < vecLen(varTys)) std.vec.vecSet(varTys, iv, TyI32) else ();
+          recordVarTys(body, varTys)
+        },
+        SWhile(cs, _, body) -> { recordVarTys(cs, varTys); recordVarTys(body, varTys) },
+        _ -> (),
+      },
+      None -> (),
+    };
+    cellSet(i, cellGet(i) + 1)
+  }
 }
 
 verified def collectMutatedAndDeclared(stmts: Vec Stmt, mutated: Vec Int, declared: Vec Int): Void = {
-    let n = vecLen(stmts);
-    let i = cellNew(0);
-    while (cellGet(i) < n) {
-        match vecGet(stmts, cellGet(i)) {
-            Some(st) -> match st {
-                SAlloca(vid, _, _) -> pushUniqueInt(declared, vid),
-                SStoreLocal(vid, _) -> pushUniqueInt(mutated, vid),
-                SIf(_, tb, eb) -> {
-                    collectMutatedAndDeclared(tb, mutated, declared);
-                    collectMutatedAndDeclared(eb, mutated, declared)
-                },
-                SFor(iv, _, _, _, body) -> {
-                    pushUniqueInt(declared, iv);
-                    collectMutatedAndDeclared(body, mutated, declared)
-                },
-                _ -> (),
-            },
-            None -> (),
-        };
-        cellSet(i, cellGet(i) + 1)
-    }
+  let n = vecLen(stmts);
+  let i = cellNew(0);
+  while (cellGet(i) < n) {
+    match vecGet(stmts, cellGet(i)) {
+      Some(st) -> match st {
+        SAlloca(vid, _, _) -> pushUniqueInt(declared, vid),
+        SStoreLocal(vid, _) -> pushUniqueInt(mutated, vid),
+        SIf(_, tb, eb) -> {
+          collectMutatedAndDeclared(tb, mutated, declared);
+          collectMutatedAndDeclared(eb, mutated, declared)
+        },
+        SFor(iv, _, _, _, body) -> {
+          pushUniqueInt(declared, iv);
+          collectMutatedAndDeclared(body, mutated, declared)
+        },
+        _ -> (),
+      },
+      None -> (),
+    };
+    cellSet(i, cellGet(i) + 1)
+  }
 }
 
 verified def outerMutatedLocals(stmts: Vec Stmt): Vec Int = {
-    let mut: Vec Int = vecNew();
-    let decl: Vec Int = vecNew();
-    collectMutatedAndDeclared(stmts, mut, decl);
-    let res: Vec Int = vecNew();
-    let i = cellNew(0);
-    while (cellGet(i) < vecLen(mut)) {
-        match vecGet(mut, cellGet(i)) {
-            Some(vid) -> if (!vecContainsInt(decl, vid)) vecPush(res, vid) else (),
-            None -> (),
-        };
-        cellSet(i, cellGet(i) + 1)
+  let mut: Vec Int = vecNew();
+  let decl: Vec Int = vecNew();
+  collectMutatedAndDeclared(stmts, mut, decl);
+  let res: Vec Int = vecNew();
+  let i = cellNew(0);
+  while (cellGet(i) < vecLen(mut)) {
+    match vecGet(mut, cellGet(i)) {
+      Some(vid) -> if (!vecContainsInt(decl, vid)) vecPush(res, vid) else (),
+      None -> (),
     };
-    res
+    cellSet(i, cellGet(i) + 1)
+  };
+  res
 }
 
 verified def outerMutatedLocals2(a: Vec Stmt, b: Vec Stmt): Vec Int = {
-    let ma = outerMutatedLocals(a);
-    let mb = outerMutatedLocals(b);
-    let i = cellNew(0);
-    while (cellGet(i) < vecLen(mb)) {
-        match vecGet(mb, cellGet(i)) {
-            Some(vid) -> pushUniqueInt(ma, vid),
-            None -> (),
-        };
-        cellSet(i, cellGet(i) + 1)
+  let ma = outerMutatedLocals(a);
+  let mb = outerMutatedLocals(b);
+  let i = cellNew(0);
+  while (cellGet(i) < vecLen(mb)) {
+    match vecGet(mb, cellGet(i)) {
+      Some(vid) -> pushUniqueInt(ma, vid),
+      None -> (),
     };
-    ma
+    cellSet(i, cellGet(i) + 1)
+  };
+  ma
 }
 
 verified def freshId(ctx: AdCtx): Int = {
-    let id = cellGet(ctx.nextId);
-    cellSet(ctx.nextId, id + 1);
-    id
+  let id = cellGet(ctx.nextId);
+  cellSet(ctx.nextId, id + 1);
+  id
 }
 
 verified def freshVar(ctx: AdCtx): Int = {
-    let vid = cellGet(ctx.nextVar);
-    cellSet(ctx.nextVar, vid + 1);
-    vid
+  let vid = cellGet(ctx.nextVar);
+  cellSet(ctx.nextVar, vid + 1);
+  vid
 }
 
 verified def pushLet(out: Vec Stmt, ctx: AdCtx, ty: ScalarTy, rv: RVal): Int = {
-    let id = freshId(ctx);
-    vecPush(out, SLet(id, ty, rv));
-    id
+  let id = freshId(ctx);
+  vecPush(out, SLet(id, ty, rv));
+  id
 }
 
 verified def addAdj(out: Vec Stmt, ctx: AdCtx, targetSsaId: Int, deltaId: Int): Void = {
-    let avid = ctx.adjVarBase + targetSsaId;
-    let cur = pushLet(out, ctx, TyF32, RvLoadLocal(avid));
-    let sum = pushLet(out, ctx, TyF32, RvBinary(OpAdd, cur, deltaId));
-    vecPush(out, SStoreLocal(avid, sum))
+  let avid = ctx.adjVarBase + targetSsaId;
+  let cur = pushLet(out, ctx, TyF32, RvLoadLocal(avid));
+  let sum = pushLet(out, ctx, TyF32, RvBinary(OpAdd, cur, deltaId));
+  vecPush(out, SStoreLocal(avid, sum))
 }
 
 verified def addLocalAdj(out: Vec Stmt, ctx: AdCtx, targetVarId: Int, deltaId: Int): Void = {
-    let avid = ctx.localAdjBase + targetVarId;
-    let cur = pushLet(out, ctx, TyF32, RvLoadLocal(avid));
-    let sum = pushLet(out, ctx, TyF32, RvBinary(OpAdd, cur, deltaId));
-    vecPush(out, SStoreLocal(avid, sum))
+  let avid = ctx.localAdjBase + targetVarId;
+  let cur = pushLet(out, ctx, TyF32, RvLoadLocal(avid));
+  let sum = pushLet(out, ctx, TyF32, RvBinary(OpAdd, cur, deltaId));
+  vecPush(out, SStoreLocal(avid, sum))
 }
 
 // Declare zero-initialized adjoint accumulators for all f32 SSA values and locals inside `stmts`.
 verified def initAdjointsInBlock(out: Vec Stmt, ctx: AdCtx, stmts: Vec Stmt, zeroId: Int): Void = {
-    let n = vecLen(stmts);
-    let i = cellNew(0);
-    while (cellGet(i) < n) {
-        match vecGet(stmts, cellGet(i)) {
-            Some(st) -> match st {
-                SLet(id, TyF32, _) -> vecPush(out, SAlloca(ctx.adjVarBase + id, TyF32, zeroId)),
-                SAlloca(vid, TyF32, _) -> vecPush(out, SAlloca(ctx.localAdjBase + vid, TyF32, zeroId)),
-                _ -> (),
-            },
-            None -> (),
-        };
-        cellSet(i, cellGet(i) + 1)
-    }
+  let n = vecLen(stmts);
+  let i = cellNew(0);
+  while (cellGet(i) < n) {
+    match vecGet(stmts, cellGet(i)) {
+      Some(st) -> match st {
+        SLet(id, TyF32, _) -> vecPush(out, SAlloca(ctx.adjVarBase + id, TyF32, zeroId)),
+        SAlloca(vid, TyF32, _) -> vecPush(out, SAlloca(ctx.localAdjBase + vid, TyF32, zeroId)),
+        _ -> (),
+      },
+      None -> (),
+    };
+    cellSet(i, cellGet(i) + 1)
+  }
 }
 
 // Pure forward primal replay of a block (drops global writes/atomics, preserves control flow & locals).
 verified def replayPrimalOnly(stmts: Vec Stmt): Vec Stmt = {
-    let out: Vec Stmt = vecNew();
-    let n = vecLen(stmts);
-    let i = cellNew(0);
-    while (cellGet(i) < n) {
-        match vecGet(stmts, cellGet(i)) {
-            Some(st) -> match st {
-                SLet(_, _, _) -> vecPush(out, st),
-                SAlloca(_, _, _) -> vecPush(out, st),
-                SStoreLocal(_, _) -> vecPush(out, st),
-                SIf(c, tb, eb) -> vecPush(out, SIf(c, replayPrimalOnly(tb), replayPrimalOnly(eb))),
-                SFor(iv, lo, hi, step, body) -> vecPush(out, SFor(iv, lo, hi, step, replayPrimalOnly(body))),
-                _ -> (),
-            },
-            None -> (),
-        };
-        cellSet(i, cellGet(i) + 1)
+  let out: Vec Stmt = vecNew();
+  let n = vecLen(stmts);
+  let i = cellNew(0);
+  while (cellGet(i) < n) {
+    match vecGet(stmts, cellGet(i)) {
+      Some(st) -> match st {
+        SLet(_, _, _) -> vecPush(out, st),
+        SAlloca(_, _, _) -> vecPush(out, st),
+        SStoreLocal(_, _) -> vecPush(out, st),
+        SIf(c, tb, eb) -> vecPush(out, SIf(c, replayPrimalOnly(tb), replayPrimalOnly(eb))),
+        SFor(iv, lo, hi, step, body) -> vecPush(out, SFor(iv, lo, hi, step, replayPrimalOnly(body))),
+        _ -> (),
+      },
+      None -> (),
     };
-    out
+    cellSet(i, cellGet(i) + 1)
+  };
+  out
 }
 
 verified def snapshotLocals(out: Vec Stmt, ctx: AdCtx, vids: Vec Int): Vec (Int, Int) = {
-    let snaps: Vec (Int, Int) = vecNew();
-    let i = cellNew(0);
-    while (cellGet(i) < vecLen(vids)) {
-        match vecGet(vids, cellGet(i)) {
-            Some(vid) -> {
-                let ty = match vecGet(ctx.varTys, vid) {
-                    Some(t) -> t,
-                    None -> TyF32,
-                };
-                let sid = pushLet(out, ctx, ty, RvLoadLocal(vid));
-                vecPush(snaps, (vid, sid))
-            },
-            None -> (),
+  let snaps: Vec (Int, Int) = vecNew();
+  let i = cellNew(0);
+  while (cellGet(i) < vecLen(vids)) {
+    match vecGet(vids, cellGet(i)) {
+      Some(vid) -> {
+        let ty = match vecGet(ctx.varTys, vid) {
+          Some(t) -> t,
+          None -> TyF32,
         };
-        cellSet(i, cellGet(i) + 1)
+        let sid = pushLet(out, ctx, ty, RvLoadLocal(vid));
+        vecPush(snaps, (vid, sid))
+      },
+      None -> (),
     };
-    snaps
+    cellSet(i, cellGet(i) + 1)
+  };
+  snaps
 }
 
 verified def restoreLocals(out: Vec Stmt, snaps: Vec (Int, Int)): Void = {
-    let i = cellNew(0);
-    while (cellGet(i) < vecLen(snaps)) {
-        match vecGet(snaps, cellGet(i)) {
-            Some((vid, sid)) -> vecPush(out, SStoreLocal(vid, sid)),
-            None -> (),
-        };
-        cellSet(i, cellGet(i) + 1)
-    }
+  let i = cellNew(0);
+  while (cellGet(i) < vecLen(snaps)) {
+    match vecGet(snaps, cellGet(i)) {
+      Some((vid, sid)) -> vecPush(out, SStoreLocal(vid, sid)),
+      None -> (),
+    };
+    cellSet(i, cellGet(i) + 1)
+  }
 }
 
 // Emit forward primal replay (with pre-branch/pre-loop local snapshots) followed by reverse adjoint pass.
 verified def emitForwardAndReverse(out: Vec Stmt, ctx: AdCtx, stmts: Vec Stmt, zeroId: Int): Void = {
-    let n = vecLen(stmts);
-    let stmtSnaps: Vec (Vec (Int, Int)) = vecNew();
+  let n = vecLen(stmts);
+  let stmtSnaps: Vec (Vec (Int, Int)) = vecNew();
 
-    // 1. Forward primal pass (replays SIf / SFor so post-control-flow uses see exact values)
-    let fi = cellNew(0);
-    while (cellGet(fi) < n) {
-        let snaps: Vec (Int, Int) = vecNew();
-        match vecGet(stmts, cellGet(fi)) {
-            Some(st) -> match st {
-                SLet(_, _, _) -> vecPush(out, st),
-                SAlloca(_, _, _) -> vecPush(out, st),
-                SStoreLocal(_, _) -> vecPush(out, st),
-                SIf(c, tb, eb) -> {
-                    let s = snapshotLocals(out, ctx, outerMutatedLocals2(tb, eb));
-                    let k = cellNew(0);
-                    while (cellGet(k) < vecLen(s)) {
-                        match vecGet(s, cellGet(k)) { Some(p) -> vecPush(snaps, p), None -> () };
-                        cellSet(k, cellGet(k) + 1)
-                    };
-                    vecPush(out, SIf(c, replayPrimalOnly(tb), replayPrimalOnly(eb)))
-                },
-                SFor(iv, lo, hi, step, body) -> {
-                    let s = snapshotLocals(out, ctx, outerMutatedLocals(body));
-                    let k = cellNew(0);
-                    while (cellGet(k) < vecLen(s)) {
-                        match vecGet(s, cellGet(k)) { Some(p) -> vecPush(snaps, p), None -> () };
-                        cellSet(k, cellGet(k) + 1)
-                    };
-                    vecPush(out, SFor(iv, lo, hi, step, replayPrimalOnly(body)))
-                },
-                _ -> (),
-            },
-            None -> (),
-        };
-        vecPush(stmtSnaps, snaps);
-        cellSet(fi, cellGet(fi) + 1)
+  // 1. Forward primal pass (replays SIf / SFor so post-control-flow uses see exact values)
+  let fi = cellNew(0);
+  while (cellGet(fi) < n) {
+    let snaps: Vec (Int, Int) = vecNew();
+    match vecGet(stmts, cellGet(fi)) {
+      Some(st) -> match st {
+        SLet(_, _, _) -> vecPush(out, st),
+        SAlloca(_, _, _) -> vecPush(out, st),
+        SStoreLocal(_, _) -> vecPush(out, st),
+        SIf(c, tb, eb) -> {
+          let s = snapshotLocals(out, ctx, outerMutatedLocals2(tb, eb));
+          let k = cellNew(0);
+          while (cellGet(k) < vecLen(s)) {
+            match vecGet(s, cellGet(k)) { Some(p) -> vecPush(snaps, p), None -> () };
+            cellSet(k, cellGet(k) + 1)
+          };
+          vecPush(out, SIf(c, replayPrimalOnly(tb), replayPrimalOnly(eb)))
+        },
+        SFor(iv, lo, hi, step, body) -> {
+          let s = snapshotLocals(out, ctx, outerMutatedLocals(body));
+          let k = cellNew(0);
+          while (cellGet(k) < vecLen(s)) {
+            match vecGet(s, cellGet(k)) { Some(p) -> vecPush(snaps, p), None -> () };
+            cellSet(k, cellGet(k) + 1)
+          };
+          vecPush(out, SFor(iv, lo, hi, step, replayPrimalOnly(body)))
+        },
+        _ -> (),
+      },
+      None -> (),
     };
+    vecPush(stmtSnaps, snaps);
+    cellSet(fi, cellGet(fi) + 1)
+  };
 
-    // 2. Reverse adjoint pass in strict reverse statement order
-    let ri = cellNew(n - 1);
-    while (cellGet(ri) >= 0) {
-        let idx = cellGet(ri);
-        let snaps = match vecGet(stmtSnaps, idx) {
-            Some(s) -> s,
-            None -> vecNew(),
-        };
-        match vecGet(stmts, idx) {
-            Some(st) -> match st {
-                SStoreBuf(slot, ty, bidx, valId) ->
-                    if (isFloatStorageTy(ty)) {
-                        let g = pushLet(out, ctx, TyF32, RvLoadBuf(ctx.nb + slot, TyF32, bidx));
-                        addAdj(out, ctx, valId, g);
-                        // Consume the gradient slot so earlier overwritten stores do not receive it!
-                        vecPush(out, SStoreBuf(ctx.nb + slot, TyF32, bidx, zeroId))
-                    } else (),
-                SAtomic(AtomAdd, slot, ty, bidx, valId) ->
-                    if (isFloatStorageTy(ty)) {
-                        let g = pushLet(out, ctx, TyF32, RvLoadBuf(ctx.nb + slot, TyF32, bidx));
-                        addAdj(out, ctx, valId, g)
-                    } else (),
-                SStoreLocal(vid, valId) -> {
-                    let vty = match vecGet(ctx.varTys, vid) { Some(t) -> t, None -> TyF32 };
-                    if (vty == TyF32) {
-                        let g = pushLet(out, ctx, TyF32, RvLoadLocal(ctx.localAdjBase + vid));
-                        addAdj(out, ctx, valId, g);
-                        vecPush(out, SStoreLocal(ctx.localAdjBase + vid, zeroId))
-                    } else ()
-                },
-                SAlloca(vid, TyF32, initId) -> {
-                    let g = pushLet(out, ctx, TyF32, RvLoadLocal(ctx.localAdjBase + vid));
-                    addAdj(out, ctx, initId, g)
-                },
-                SIf(c, tb, eb) -> {
-                    let revThen: Vec Stmt = vecNew();
-                    restoreLocals(revThen, snaps);
-                    initAdjointsInBlock(revThen, ctx, tb, zeroId);
-                    emitForwardAndReverse(revThen, ctx, tb, zeroId);
-                    let revElse: Vec Stmt = vecNew();
-                    restoreLocals(revElse, snaps);
-                    initAdjointsInBlock(revElse, ctx, eb, zeroId);
-                    emitForwardAndReverse(revElse, ctx, eb, zeroId);
-                    vecPush(out, SIf(c, revThen, revElse))
-                },
-                SFor(iv, lo, hi, step, body) -> {
-                    // Exact reverse counted loop: for revK = nIters - 1 down to 0,
-                    // restore pre-loop locals, replay 0..revK-1, then run body forward+reverse at iv = lo + revK*step.
-                    let lit0 = pushLet(out, ctx, TyI32, RvLitI32(0));
-                    let lit1 = pushLet(out, ctx, TyI32, RvLitI32(1));
-                    let diff = pushLet(out, ctx, TyI32, RvBinary(OpSub, hi, lo));
-                    let stepM1 = pushLet(out, ctx, TyI32, RvBinary(OpSub, step, lit1));
-                    let num = pushLet(out, ctx, TyI32, RvBinary(OpAdd, diff, stepM1));
-                    let rawN = pushLet(out, ctx, TyI32, RvBinary(OpDiv, num, step));
-                    let posCond = pushLet(out, ctx, TyBool, RvBinary(OpGt, diff, lit0));
-                    let nIters = pushLet(out, ctx, TyI32, RvSelect(posCond, rawN, lit0));
-                    let initK = pushLet(out, ctx, TyI32, RvBinary(OpSub, nIters, lit1));
-                    let revKVar = freshVar(ctx);
-                    vecPush(out, SAlloca(revKVar, TyI32, initK));
+  // 2. Reverse adjoint pass in strict reverse statement order
+  let ri = cellNew(n - 1);
+  while (cellGet(ri) >= 0) {
+    let idx = cellGet(ri);
+    let snaps = match vecGet(stmtSnaps, idx) {
+      Some(s) -> s,
+      None -> vecNew(),
+    };
+    match vecGet(stmts, idx) {
+      Some(st) -> match st {
+        SStoreBuf(slot, ty, bidx, valId) ->
+          if (isFloatStorageTy(ty)) {
+            let g = pushLet(out, ctx, TyF32, RvLoadBuf(ctx.nb + slot, TyF32, bidx));
+            addAdj(out, ctx, valId, g);
+            // Consume the gradient slot so earlier overwritten stores do not receive it!
+            vecPush(out, SStoreBuf(ctx.nb + slot, TyF32, bidx, zeroId))
+          } else (),
+        SAtomic(AtomAdd, slot, ty, bidx, valId) ->
+          if (isFloatStorageTy(ty)) {
+            let g = pushLet(out, ctx, TyF32, RvLoadBuf(ctx.nb + slot, TyF32, bidx));
+            addAdj(out, ctx, valId, g)
+          } else (),
+        SStoreLocal(vid, valId) -> {
+          let vty = match vecGet(ctx.varTys, vid) { Some(t) -> t, None -> TyF32 };
+          if (vty == TyF32) {
+            let g = pushLet(out, ctx, TyF32, RvLoadLocal(ctx.localAdjBase + vid));
+            addAdj(out, ctx, valId, g);
+            vecPush(out, SStoreLocal(ctx.localAdjBase + vid, zeroId))
+          } else ()
+        },
+        SAlloca(vid, TyF32, initId) -> {
+          let g = pushLet(out, ctx, TyF32, RvLoadLocal(ctx.localAdjBase + vid));
+          addAdj(out, ctx, initId, g)
+        },
+        SIf(c, tb, eb) -> {
+          let revThen: Vec Stmt = vecNew();
+          restoreLocals(revThen, snaps);
+          initAdjointsInBlock(revThen, ctx, tb, zeroId);
+          emitForwardAndReverse(revThen, ctx, tb, zeroId);
+          let revElse: Vec Stmt = vecNew();
+          restoreLocals(revElse, snaps);
+          initAdjointsInBlock(revElse, ctx, eb, zeroId);
+          emitForwardAndReverse(revElse, ctx, eb, zeroId);
+          vecPush(out, SIf(c, revThen, revElse))
+        },
+        SFor(iv, lo, hi, step, body) -> {
+          // Exact reverse counted loop: for revK = nIters - 1 down to 0,
+          // restore pre-loop locals, replay 0..revK-1, then run body forward+reverse at iv = lo + revK*step.
+          let lit0 = pushLet(out, ctx, TyI32, RvLitI32(0));
+          let lit1 = pushLet(out, ctx, TyI32, RvLitI32(1));
+          let diff = pushLet(out, ctx, TyI32, RvBinary(OpSub, hi, lo));
+          let stepM1 = pushLet(out, ctx, TyI32, RvBinary(OpSub, step, lit1));
+          let num = pushLet(out, ctx, TyI32, RvBinary(OpAdd, diff, stepM1));
+          let rawN = pushLet(out, ctx, TyI32, RvBinary(OpDiv, num, step));
+          let posCond = pushLet(out, ctx, TyBool, RvBinary(OpGt, diff, lit0));
+          let nIters = pushLet(out, ctx, TyI32, RvSelect(posCond, rawN, lit0));
+          let initK = pushLet(out, ctx, TyI32, RvBinary(OpSub, nIters, lit1));
+          let revKVar = freshVar(ctx);
+          vecPush(out, SAlloca(revKVar, TyI32, initK));
 
-                    let condStmts: Vec Stmt = vecNew();
-                    let curK = pushLet(condStmts, ctx, TyI32, RvLoadLocal(revKVar));
-                    let condId = pushLet(condStmts, ctx, TyBool, RvBinary(OpGe, curK, lit0));
+          let condStmts: Vec Stmt = vecNew();
+          let curK = pushLet(condStmts, ctx, TyI32, RvLoadLocal(revKVar));
+          let condId = pushLet(condStmts, ctx, TyBool, RvBinary(OpGe, curK, lit0));
 
-                    let wBody: Vec Stmt = vecNew();
-                    restoreLocals(wBody, snaps);
-                    // Replay iterations 0 .. curK - 1 to reconstruct exact loop-carried local values
-                    let repKVar = freshVar(ctx);
-                    let repBody: Vec Stmt = vecNew();
-                    let repKVal = pushLet(repBody, ctx, TyI32, RvLoadLocal(repKVar));
-                    let repOff = pushLet(repBody, ctx, TyI32, RvBinary(OpMul, repKVal, step));
-                    let repIvVal = pushLet(repBody, ctx, TyI32, RvBinary(OpAdd, lo, repOff));
-                    vecPush(repBody, SAlloca(iv, TyI32, repIvVal));
-                    let rpStmts = replayPrimalOnly(body);
-                    let rj = cellNew(0);
-                    while (cellGet(rj) < vecLen(rpStmts)) {
-                        match vecGet(rpStmts, cellGet(rj)) { Some(s) -> vecPush(repBody, s), None -> () };
-                        cellSet(rj, cellGet(rj) + 1)
-                    };
-                    vecPush(wBody, SFor(repKVar, lit0, curK, lit1, repBody));
+          let wBody: Vec Stmt = vecNew();
+          restoreLocals(wBody, snaps);
+          // Replay iterations 0 .. curK - 1 to reconstruct exact loop-carried local values
+          let repKVar = freshVar(ctx);
+          let repBody: Vec Stmt = vecNew();
+          let repKVal = pushLet(repBody, ctx, TyI32, RvLoadLocal(repKVar));
+          let repOff = pushLet(repBody, ctx, TyI32, RvBinary(OpMul, repKVal, step));
+          let repIvVal = pushLet(repBody, ctx, TyI32, RvBinary(OpAdd, lo, repOff));
+          vecPush(repBody, SAlloca(iv, TyI32, repIvVal));
+          let rpStmts = replayPrimalOnly(body);
+          let rj = cellNew(0);
+          while (cellGet(rj) < vecLen(rpStmts)) {
+            match vecGet(rpStmts, cellGet(rj)) { Some(s) -> vecPush(repBody, s), None -> () };
+            cellSet(rj, cellGet(rj) + 1)
+          };
+          vecPush(wBody, SFor(repKVar, lit0, curK, lit1, repBody));
 
-                    // Now execute iteration `curK`: iv = lo + curK * step
-                    let curOff = pushLet(wBody, ctx, TyI32, RvBinary(OpMul, curK, step));
-                    let curIvVal = pushLet(wBody, ctx, TyI32, RvBinary(OpAdd, lo, curOff));
-                    vecPush(wBody, SAlloca(iv, TyI32, curIvVal));
-                    initAdjointsInBlock(wBody, ctx, body, zeroId);
-                    emitForwardAndReverse(wBody, ctx, body, zeroId);
+          // Now execute iteration `curK`: iv = lo + curK * step
+          let curOff = pushLet(wBody, ctx, TyI32, RvBinary(OpMul, curK, step));
+          let curIvVal = pushLet(wBody, ctx, TyI32, RvBinary(OpAdd, lo, curOff));
+          vecPush(wBody, SAlloca(iv, TyI32, curIvVal));
+          initAdjointsInBlock(wBody, ctx, body, zeroId);
+          emitForwardAndReverse(wBody, ctx, body, zeroId);
 
-                    let nextK = pushLet(wBody, ctx, TyI32, RvBinary(OpSub, curK, lit1));
-                    vecPush(wBody, SStoreLocal(revKVar, nextK));
-                    vecPush(out, SWhile(condStmts, condId, wBody))
-                },
-                SLet(id, TyF32, rv) -> {
-                    let g = pushLet(out, ctx, TyF32, RvLoadLocal(ctx.adjVarBase + id));
-                    match rv {
-                        RvLoadBuf(slot, ty, bidx) ->
-                            if (isFloatStorageTy(ty))
-                                vecPush(out, SAtomic(AtomAdd, ctx.nb + slot, TyF32, bidx, g))
-                            else (),
-                        RvLoadLocal(vid) ->
-                            addLocalAdj(out, ctx, vid, g),
-                        RvBinary(OpAdd, a, b) -> {
-                            addAdj(out, ctx, a, g);
-                            addAdj(out, ctx, b, g)
-                        },
-                        RvBinary(OpSub, a, b) -> {
-                            let ng = pushLet(out, ctx, TyF32, RvUnary(OpNeg, g));
-                            addAdj(out, ctx, a, g);
-                            addAdj(out, ctx, b, ng)
-                        },
-                        RvBinary(OpMul, a, b) -> {
-                            let ga = pushLet(out, ctx, TyF32, RvBinary(OpMul, g, b));
-                            let gb = pushLet(out, ctx, TyF32, RvBinary(OpMul, g, a));
-                            addAdj(out, ctx, a, ga);
-                            addAdj(out, ctx, b, gb)
-                        },
-                        RvBinary(OpDiv, a, b) -> {
-                            let ga = pushLet(out, ctx, TyF32, RvBinary(OpDiv, g, b));
-                            let b2 = pushLet(out, ctx, TyF32, RvBinary(OpMul, b, b));
-                            let num = pushLet(out, ctx, TyF32, RvBinary(OpMul, g, a));
-                            let frac = pushLet(out, ctx, TyF32, RvBinary(OpDiv, num, b2));
-                            let gb = pushLet(out, ctx, TyF32, RvUnary(OpNeg, frac));
-                            addAdj(out, ctx, a, ga);
-                            addAdj(out, ctx, b, gb)
-                        },
-                        RvBinary(OpMin, a, b) -> {
-                            let cond = pushLet(out, ctx, TyBool, RvBinary(OpLe, a, b));
-                            let ga = pushLet(out, ctx, TyF32, RvSelect(cond, g, zeroId));
-                            let gb = pushLet(out, ctx, TyF32, RvSelect(cond, zeroId, g));
-                            addAdj(out, ctx, a, ga);
-                            addAdj(out, ctx, b, gb)
-                        },
-                        RvBinary(OpMax, a, b) -> {
-                            let cond = pushLet(out, ctx, TyBool, RvBinary(OpGe, a, b));
-                            let ga = pushLet(out, ctx, TyF32, RvSelect(cond, g, zeroId));
-                            let gb = pushLet(out, ctx, TyF32, RvSelect(cond, zeroId, g));
-                            addAdj(out, ctx, a, ga);
-                            addAdj(out, ctx, b, gb)
-                        },
-                        RvBinary(OpAtan2, y, x) -> {
-                            let eps = pushLet(out, ctx, TyF32, RvScalarF32(ctx.epsSlot));
-                            let x2 = pushLet(out, ctx, TyF32, RvBinary(OpMul, x, x));
-                            let y2 = pushLet(out, ctx, TyF32, RvBinary(OpMul, y, y));
-                            let r2 = pushLet(out, ctx, TyF32, RvBinary(OpAdd, x2, y2));
-                            let den = pushLet(out, ctx, TyF32, RvBinary(OpAdd, r2, eps));
-                            let gyNum = pushLet(out, ctx, TyF32, RvBinary(OpMul, g, x));
-                            let gy = pushLet(out, ctx, TyF32, RvBinary(OpDiv, gyNum, den));
-                            let gxNum = pushLet(out, ctx, TyF32, RvBinary(OpMul, g, y));
-                            let gxFrac = pushLet(out, ctx, TyF32, RvBinary(OpDiv, gxNum, den));
-                            let gx = pushLet(out, ctx, TyF32, RvUnary(OpNeg, gxFrac));
-                            addAdj(out, ctx, y, gy);
-                            addAdj(out, ctx, x, gx)
-                        },
-                        RvUnary(OpNeg, a) -> {
-                            let ng = pushLet(out, ctx, TyF32, RvUnary(OpNeg, g));
-                            addAdj(out, ctx, a, ng)
-                        },
-                        RvUnary(OpAbs, a) -> {
-                            let cond = pushLet(out, ctx, TyBool, RvBinary(OpGe, a, zeroId));
-                            let ng = pushLet(out, ctx, TyF32, RvUnary(OpNeg, g));
-                            let ga = pushLet(out, ctx, TyF32, RvSelect(cond, g, ng));
-                            addAdj(out, ctx, a, ga)
-                        },
-                        RvUnary(OpSqrt, a) -> {
-                            let two = pushLet(out, ctx, TyF32, RvScalarF32(ctx.twoSlot));
-                            let eps = pushLet(out, ctx, TyF32, RvScalarF32(ctx.epsSlot));
-                            let d0 = pushLet(out, ctx, TyF32, RvBinary(OpMul, two, id));
-                            let den = pushLet(out, ctx, TyF32, RvBinary(OpAdd, d0, eps));
-                            let ga = pushLet(out, ctx, TyF32, RvBinary(OpDiv, g, den));
-                            addAdj(out, ctx, a, ga)
-                        },
-                        RvUnary(OpRsqrt, a) -> {
-                            let nh = pushLet(out, ctx, TyF32, RvScalarF32(ctx.negHalfSlot));
-                            let y2 = pushLet(out, ctx, TyF32, RvBinary(OpMul, id, id));
-                            let y3 = pushLet(out, ctx, TyF32, RvBinary(OpMul, y2, id));
-                            let t1 = pushLet(out, ctx, TyF32, RvBinary(OpMul, nh, g));
-                            let ga = pushLet(out, ctx, TyF32, RvBinary(OpMul, t1, y3));
-                            addAdj(out, ctx, a, ga)
-                        },
-                        RvUnary(OpExp, a) -> {
-                            let ga = pushLet(out, ctx, TyF32, RvBinary(OpMul, g, id));
-                            addAdj(out, ctx, a, ga)
-                        },
-                        RvUnary(OpLog, a) -> {
-                            let ga = pushLet(out, ctx, TyF32, RvBinary(OpDiv, g, a));
-                            addAdj(out, ctx, a, ga)
-                        },
-                        RvUnary(OpSin, a) -> {
-                            let cs = pushLet(out, ctx, TyF32, RvUnary(OpCos, a));
-                            let ga = pushLet(out, ctx, TyF32, RvBinary(OpMul, g, cs));
-                            addAdj(out, ctx, a, ga)
-                        },
-                        RvUnary(OpCos, a) -> {
-                            let sn = pushLet(out, ctx, TyF32, RvUnary(OpSin, a));
-                            let p = pushLet(out, ctx, TyF32, RvBinary(OpMul, g, sn));
-                            let ga = pushLet(out, ctx, TyF32, RvUnary(OpNeg, p));
-                            addAdj(out, ctx, a, ga)
-                        },
-                        RvUnary(OpTanh, a) -> {
-                            let one = pushLet(out, ctx, TyF32, RvScalarF32(ctx.oneSlot));
-                            let y2 = pushLet(out, ctx, TyF32, RvBinary(OpMul, id, id));
-                            let d = pushLet(out, ctx, TyF32, RvBinary(OpSub, one, y2));
-                            let ga = pushLet(out, ctx, TyF32, RvBinary(OpMul, g, d));
-                            addAdj(out, ctx, a, ga)
-                        },
-                        RvSelect(c, t, e) -> {
-                            let gt = pushLet(out, ctx, TyF32, RvSelect(c, g, zeroId));
-                            let ge = pushLet(out, ctx, TyF32, RvSelect(c, zeroId, g));
-                            addAdj(out, ctx, t, gt);
-                            addAdj(out, ctx, e, ge)
-                        },
-                        _ -> (),
-                    }
-                },
-                _ -> (),
+          let nextK = pushLet(wBody, ctx, TyI32, RvBinary(OpSub, curK, lit1));
+          vecPush(wBody, SStoreLocal(revKVar, nextK));
+          vecPush(out, SWhile(condStmts, condId, wBody))
+        },
+        SLet(id, TyF32, rv) -> {
+          let g = pushLet(out, ctx, TyF32, RvLoadLocal(ctx.adjVarBase + id));
+          match rv {
+            RvLoadBuf(slot, ty, bidx) ->
+              if (isFloatStorageTy(ty))
+                vecPush(out, SAtomic(AtomAdd, ctx.nb + slot, TyF32, bidx, g))
+              else (),
+            RvLoadLocal(vid) ->
+              addLocalAdj(out, ctx, vid, g),
+            RvBinary(OpAdd, a, b) -> {
+              addAdj(out, ctx, a, g);
+              addAdj(out, ctx, b, g)
             },
-            None -> (),
-        };
-        cellSet(ri, idx - 1)
-    }
+            RvBinary(OpSub, a, b) -> {
+              let ng = pushLet(out, ctx, TyF32, RvUnary(OpNeg, g));
+              addAdj(out, ctx, a, g);
+              addAdj(out, ctx, b, ng)
+            },
+            RvBinary(OpMul, a, b) -> {
+              let ga = pushLet(out, ctx, TyF32, RvBinary(OpMul, g, b));
+              let gb = pushLet(out, ctx, TyF32, RvBinary(OpMul, g, a));
+              addAdj(out, ctx, a, ga);
+              addAdj(out, ctx, b, gb)
+            },
+            RvBinary(OpDiv, a, b) -> {
+              let ga = pushLet(out, ctx, TyF32, RvBinary(OpDiv, g, b));
+              let b2 = pushLet(out, ctx, TyF32, RvBinary(OpMul, b, b));
+              let num = pushLet(out, ctx, TyF32, RvBinary(OpMul, g, a));
+              let frac = pushLet(out, ctx, TyF32, RvBinary(OpDiv, num, b2));
+              let gb = pushLet(out, ctx, TyF32, RvUnary(OpNeg, frac));
+              addAdj(out, ctx, a, ga);
+              addAdj(out, ctx, b, gb)
+            },
+            RvBinary(OpMin, a, b) -> {
+              let cond = pushLet(out, ctx, TyBool, RvBinary(OpLe, a, b));
+              let ga = pushLet(out, ctx, TyF32, RvSelect(cond, g, zeroId));
+              let gb = pushLet(out, ctx, TyF32, RvSelect(cond, zeroId, g));
+              addAdj(out, ctx, a, ga);
+              addAdj(out, ctx, b, gb)
+            },
+            RvBinary(OpMax, a, b) -> {
+              let cond = pushLet(out, ctx, TyBool, RvBinary(OpGe, a, b));
+              let ga = pushLet(out, ctx, TyF32, RvSelect(cond, g, zeroId));
+              let gb = pushLet(out, ctx, TyF32, RvSelect(cond, zeroId, g));
+              addAdj(out, ctx, a, ga);
+              addAdj(out, ctx, b, gb)
+            },
+            RvBinary(OpAtan2, y, x) -> {
+              let eps = pushLet(out, ctx, TyF32, RvScalarF32(ctx.epsSlot));
+              let x2 = pushLet(out, ctx, TyF32, RvBinary(OpMul, x, x));
+              let y2 = pushLet(out, ctx, TyF32, RvBinary(OpMul, y, y));
+              let r2 = pushLet(out, ctx, TyF32, RvBinary(OpAdd, x2, y2));
+              let den = pushLet(out, ctx, TyF32, RvBinary(OpAdd, r2, eps));
+              let gyNum = pushLet(out, ctx, TyF32, RvBinary(OpMul, g, x));
+              let gy = pushLet(out, ctx, TyF32, RvBinary(OpDiv, gyNum, den));
+              let gxNum = pushLet(out, ctx, TyF32, RvBinary(OpMul, g, y));
+              let gxFrac = pushLet(out, ctx, TyF32, RvBinary(OpDiv, gxNum, den));
+              let gx = pushLet(out, ctx, TyF32, RvUnary(OpNeg, gxFrac));
+              addAdj(out, ctx, y, gy);
+              addAdj(out, ctx, x, gx)
+            },
+            RvUnary(OpNeg, a) -> {
+              let ng = pushLet(out, ctx, TyF32, RvUnary(OpNeg, g));
+              addAdj(out, ctx, a, ng)
+            },
+            RvUnary(OpAbs, a) -> {
+              let cond = pushLet(out, ctx, TyBool, RvBinary(OpGe, a, zeroId));
+              let ng = pushLet(out, ctx, TyF32, RvUnary(OpNeg, g));
+              let ga = pushLet(out, ctx, TyF32, RvSelect(cond, g, ng));
+              addAdj(out, ctx, a, ga)
+            },
+            RvUnary(OpSqrt, a) -> {
+              let two = pushLet(out, ctx, TyF32, RvScalarF32(ctx.twoSlot));
+              let eps = pushLet(out, ctx, TyF32, RvScalarF32(ctx.epsSlot));
+              let d0 = pushLet(out, ctx, TyF32, RvBinary(OpMul, two, id));
+              let den = pushLet(out, ctx, TyF32, RvBinary(OpAdd, d0, eps));
+              let ga = pushLet(out, ctx, TyF32, RvBinary(OpDiv, g, den));
+              addAdj(out, ctx, a, ga)
+            },
+            RvUnary(OpRsqrt, a) -> {
+              let nh = pushLet(out, ctx, TyF32, RvScalarF32(ctx.negHalfSlot));
+              let y2 = pushLet(out, ctx, TyF32, RvBinary(OpMul, id, id));
+              let y3 = pushLet(out, ctx, TyF32, RvBinary(OpMul, y2, id));
+              let t1 = pushLet(out, ctx, TyF32, RvBinary(OpMul, nh, g));
+              let ga = pushLet(out, ctx, TyF32, RvBinary(OpMul, t1, y3));
+              addAdj(out, ctx, a, ga)
+            },
+            RvUnary(OpExp, a) -> {
+              let ga = pushLet(out, ctx, TyF32, RvBinary(OpMul, g, id));
+              addAdj(out, ctx, a, ga)
+            },
+            RvUnary(OpLog, a) -> {
+              let ga = pushLet(out, ctx, TyF32, RvBinary(OpDiv, g, a));
+              addAdj(out, ctx, a, ga)
+            },
+            RvUnary(OpSin, a) -> {
+              let cs = pushLet(out, ctx, TyF32, RvUnary(OpCos, a));
+              let ga = pushLet(out, ctx, TyF32, RvBinary(OpMul, g, cs));
+              addAdj(out, ctx, a, ga)
+            },
+            RvUnary(OpCos, a) -> {
+              let sn = pushLet(out, ctx, TyF32, RvUnary(OpSin, a));
+              let p = pushLet(out, ctx, TyF32, RvBinary(OpMul, g, sn));
+              let ga = pushLet(out, ctx, TyF32, RvUnary(OpNeg, p));
+              addAdj(out, ctx, a, ga)
+            },
+            RvUnary(OpTanh, a) -> {
+              let one = pushLet(out, ctx, TyF32, RvScalarF32(ctx.oneSlot));
+              let y2 = pushLet(out, ctx, TyF32, RvBinary(OpMul, id, id));
+              let d = pushLet(out, ctx, TyF32, RvBinary(OpSub, one, y2));
+              let ga = pushLet(out, ctx, TyF32, RvBinary(OpMul, g, d));
+              addAdj(out, ctx, a, ga)
+            },
+            RvSelect(c, t, e) -> {
+              let gt = pushLet(out, ctx, TyF32, RvSelect(c, g, zeroId));
+              let ge = pushLet(out, ctx, TyF32, RvSelect(c, zeroId, g));
+              addAdj(out, ctx, t, gt);
+              addAdj(out, ctx, e, ge)
+            },
+            _ -> (),
+          }
+        },
+        _ -> (),
+      },
+      None -> (),
+    };
+    cellSet(ri, idx - 1)
+  }
 }
 
 // Transform a forward `KBuilder` + `KernelIR` into a backward adjoint `KernelIR` + extended scalar table.
@@ -672,93 +672,93 @@ verified def emitForwardAndReverse(out: Vec Stmt, ctx: AdCtx, stmts: Vec Stmt, z
 //   slots 0 .. nb-1     : original forward buffers (read-only primal replay)
 //   slots nb .. 2*nb-1  : corresponding FP32 gradient buffers (in/out via load + atomicAdd)
 pub verified def buildBackwardIR(fwdBuilder: KBuilder, fwdIr: KernelIR): (KernelIR, Vec Int) = {
-    let nb = vecLen(fwdIr.bufTys);
-    let maxSsa = maxSsaIdInStmts(fwdIr.body, 0);
-    let maxVar = maxVarIdInStmts(fwdIr.body, 0);
+  let nb = vecLen(fwdIr.bufTys);
+  let maxSsa = maxSsaIdInStmts(fwdIr.body, 0);
+  let maxVar = maxVarIdInStmts(fwdIr.body, 0);
 
-    let varTys: Vec ScalarTy = vecNew();
-    let vi = cellNew(0);
-    while (cellGet(vi) < maxVar) {
-        vecPush(varTys, TyF32);
-        cellSet(vi, cellGet(vi) + 1)
-    };
-    recordVarTys(fwdIr.body, varTys);
+  let varTys: Vec ScalarTy = vecNew();
+  let vi = cellNew(0);
+  while (cellGet(vi) < maxVar) {
+    vecPush(varTys, TyF32);
+    cellSet(vi, cellGet(vi) + 1)
+  };
+  recordVarTys(fwdIr.body, varTys);
 
-    // Clone scalarBits and append AD constants
-    let scBits: Vec Int = vecNew();
-    let si = cellNew(0);
-    while (cellGet(si) < vecLen(fwdBuilder.scalarBits)) {
-        match vecGet(fwdBuilder.scalarBits, cellGet(si)) {
-            Some(bits) -> vecPush(scBits, bits),
-            None -> (),
-        };
-        cellSet(si, cellGet(si) + 1)
+  // Clone scalarBits and append AD constants
+  let scBits: Vec Int = vecNew();
+  let si = cellNew(0);
+  while (cellGet(si) < vecLen(fwdBuilder.scalarBits)) {
+    match vecGet(fwdBuilder.scalarBits, cellGet(si)) {
+      Some(bits) -> vecPush(scBits, bits),
+      None -> (),
     };
-    let pushConst = (v: Float) -> {
-        let slot = vecLen(scBits);
-        vecPush(scBits, f32ToBits(v));
-        slot
-    };
-    let zeroSlot = pushConst(0.0);
-    let oneSlot = pushConst(1.0);
-    let twoSlot = pushConst(2.0);
-    let negHalfSlot = pushConst(-0.5);
-    let epsSlot = pushConst(1.0e-12);
+    cellSet(si, cellGet(si) + 1)
+  };
+  let pushConst = (v: Float) -> {
+    let slot = vecLen(scBits);
+    vecPush(scBits, f32ToBits(v));
+    slot
+  };
+  let zeroSlot = pushConst(0.0);
+  let oneSlot = pushConst(1.0);
+  let twoSlot = pushConst(2.0);
+  let negHalfSlot = pushConst(-0.5);
+  let epsSlot = pushConst(1.0e-12);
 
-    let ctx = AdCtx {
-        nb: nb,
-        nextId: cellNew(maxSsa),
-        nextVar: cellNew(maxVar + maxSsa + maxVar + 1),
-        adjVarBase: maxVar,
-        localAdjBase: maxVar + maxSsa,
-        varTys: varTys,
-        scalarBits: scBits,
-        zeroSlot: zeroSlot,
-        oneSlot: oneSlot,
-        twoSlot: twoSlot,
-        negHalfSlot: negHalfSlot,
-        epsSlot: epsSlot,
-    };
+  let ctx = AdCtx {
+    nb: nb,
+    nextId: cellNew(maxSsa),
+    nextVar: cellNew(maxVar + maxSsa + maxVar + 1),
+    adjVarBase: maxVar,
+    localAdjBase: maxVar + maxSsa,
+    varTys: varTys,
+    scalarBits: scBits,
+    zeroSlot: zeroSlot,
+    oneSlot: oneSlot,
+    twoSlot: twoSlot,
+    negHalfSlot: negHalfSlot,
+    epsSlot: epsSlot,
+  };
 
-    let bwdBody: Vec Stmt = vecNew();
-    let zeroId = pushLet(bwdBody, ctx, TyF32, RvScalarF32(zeroSlot));
-    initAdjointsInBlock(bwdBody, ctx, fwdIr.body, zeroId);
-    emitForwardAndReverse(bwdBody, ctx, fwdIr.body, zeroId);
+  let bwdBody: Vec Stmt = vecNew();
+  let zeroId = pushLet(bwdBody, ctx, TyF32, RvScalarF32(zeroSlot));
+  initAdjointsInBlock(bwdBody, ctx, fwdIr.body, zeroId);
+  emitForwardAndReverse(bwdBody, ctx, fwdIr.body, zeroId);
 
-    // Build a synthetic KBuilder to compute the canonical SHA-256 signature via `builderFinish`
-    let bwdBuilder = builderNew(fwdIr.name + "_bwd", fwdIr.launchMode);
-    let bi = cellNew(0);
-    while (cellGet(bi) < nb) {
-        match vecGet(fwdIr.bufTys, cellGet(bi)) {
-            Some(t) -> vecPush(bwdBuilder.bufTys, t),
-            None -> (),
-        };
-        cellSet(bi, cellGet(bi) + 1)
+  // Build a synthetic KBuilder to compute the canonical SHA-256 signature via `builderFinish`
+  let bwdBuilder = builderNew(fwdIr.name + "_bwd", fwdIr.launchMode);
+  let bi = cellNew(0);
+  while (cellGet(bi) < nb) {
+    match vecGet(fwdIr.bufTys, cellGet(bi)) {
+      Some(t) -> vecPush(bwdBuilder.bufTys, t),
+      None -> (),
     };
-    let gi = cellNew(0);
-    while (cellGet(gi) < nb) {
-        match vecGet(fwdIr.bufTys, cellGet(gi)) {
-            Some(t) -> vecPush(bwdBuilder.bufTys, if (isFloatStorageTy(t)) TyF32 else t),
-            None -> (),
-        };
-        cellSet(gi, cellGet(gi) + 1)
+    cellSet(bi, cellGet(bi) + 1)
+  };
+  let gi = cellNew(0);
+  while (cellGet(gi) < nb) {
+    match vecGet(fwdIr.bufTys, cellGet(gi)) {
+      Some(t) -> vecPush(bwdBuilder.bufTys, if (isFloatStorageTy(t)) TyF32 else t),
+      None -> (),
     };
-    let sj = cellNew(0);
-    while (cellGet(sj) < vecLen(scBits)) {
-        match vecGet(scBits, cellGet(sj)) {
-            Some(bits) -> vecPush(bwdBuilder.scalarBits, bits),
-            None -> (),
-        };
-        cellSet(sj, cellGet(sj) + 1)
+    cellSet(gi, cellGet(gi) + 1)
+  };
+  let sj = cellNew(0);
+  while (cellGet(sj) < vecLen(scBits)) {
+    match vecGet(scBits, cellGet(sj)) {
+      Some(bits) -> vecPush(bwdBuilder.scalarBits, bits),
+      None -> (),
     };
-    let rootBlk = builderCurrentBlock(bwdBuilder);
-    let ki = cellNew(0);
-    while (cellGet(ki) < vecLen(bwdBody)) {
-        match vecGet(bwdBody, cellGet(ki)) {
-            Some(st) -> vecPush(rootBlk, st),
-            None -> (),
-        };
-        cellSet(ki, cellGet(ki) + 1)
+    cellSet(sj, cellGet(sj) + 1)
+  };
+  let rootBlk = builderCurrentBlock(bwdBuilder);
+  let ki = cellNew(0);
+  while (cellGet(ki) < vecLen(bwdBody)) {
+    match vecGet(bwdBody, cellGet(ki)) {
+      Some(st) -> vecPush(rootBlk, st),
+      None -> (),
     };
-    (builderFinish(bwdBuilder), scBits)
+    cellSet(ki, cellGet(ki) + 1)
+  };
+  (builderFinish(bwdBuilder), scBits)
 }

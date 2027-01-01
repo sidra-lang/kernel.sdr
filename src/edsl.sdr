@@ -6,19 +6,19 @@
 
 use std.vec
 use kernel.ir.{
-    KBuilder, ScalarTy, TyF32, TyI32, TyBool, TyF16, TyBF16,
-    UnaryOp, OpNeg, OpAbs, OpSqrt, OpRsqrt, OpExp, OpLog, OpSin, OpCos, OpTanh, OpFloor, OpCeil, OpI2F, OpF2I, OpNot,
-    BinOp, OpAdd, OpSub, OpMul, OpDiv, OpMod, OpLt, OpLe, OpGt, OpGe, OpEq, OpNe, OpAnd, OpOr, OpMin, OpMax, OpAtan2,
-    OpBitAnd, OpBitOr, OpBitXor, OpShl, OpShr,
-    AtomicOp, AtomAdd, AtomMin, AtomMax, AtomOr, OpF32ToBits, OpBitsToF32,
-    RvAtomicLoad, RvAtomicFetchI, RvAtomicCasI, SAtomicStore, SStorageBarrier,
-    RVal, RvScalarF32, RvScalarI32, RvLitI32, RvLitBool,
-    RvThreadId, RvBlockId, RvBlockIdY, RvLocalId, RvGridDim, RvGridDimY, RvBlockDim,
-    RvWarpReduceSum, RvWarpReduceMax,
-    RvUnary, RvBinary, RvSelect, RvLoadLocal, RvLoadBuf, RvLoadShared,
-    Stmt, SAlloca, SStoreLocal, SStoreBuf, SStoreShared, SAtomic, SIf, SFor, SWhile, SBarrier,
-    activeBuilder, emitLet, emitStmt, allocVarId, addScalarF32, addScalarI32, addSharedDecl,
-    builderPushBlock, builderPopBlock
+  KBuilder, ScalarTy, TyF32, TyI32, TyBool, TyF16, TyBF16,
+  UnaryOp, OpNeg, OpAbs, OpSqrt, OpRsqrt, OpExp, OpLog, OpSin, OpCos, OpTanh, OpFloor, OpCeil, OpI2F, OpF2I, OpNot,
+  BinOp, OpAdd, OpSub, OpMul, OpDiv, OpMod, OpLt, OpLe, OpGt, OpGe, OpEq, OpNe, OpAnd, OpOr, OpMin, OpMax, OpAtan2,
+  OpBitAnd, OpBitOr, OpBitXor, OpShl, OpShr,
+  AtomicOp, AtomAdd, AtomMin, AtomMax, AtomOr, OpF32ToBits, OpBitsToF32,
+  RvAtomicLoad, RvAtomicFetchI, RvAtomicCasI, SAtomicStore, SStorageBarrier,
+  RVal, RvScalarF32, RvScalarI32, RvLitI32, RvLitBool,
+  RvThreadId, RvBlockId, RvBlockIdY, RvLocalId, RvGridDim, RvGridDimY, RvBlockDim,
+  RvWarpReduceSum, RvWarpReduceMax,
+  RvUnary, RvBinary, RvSelect, RvLoadLocal, RvLoadBuf, RvLoadShared,
+  Stmt, SAlloca, SStoreLocal, SStoreBuf, SStoreShared, SAtomic, SIf, SFor, SWhile, SBarrier,
+  activeBuilder, emitLet, emitStmt, allocVarId, addScalarF32, addScalarI32, addSharedDecl,
+  builderPushBlock, builderPopBlock
 }
 
 // ============================================================================
@@ -35,35 +35,35 @@ instance !Send ExprB
 
 // Lift a runtime float into a lossless uniform scalar slot (0 recompilations when value changes!)
 pub verified def f32(v: Float): ExprF = {
-    let b = activeBuilder();
-    let slot = addScalarF32(b, v);
-    ExprF { id: emitLet(b, TyF32, RvScalarF32(slot)) }
+  let b = activeBuilder();
+  let slot = addScalarF32(b, v);
+  ExprF { id: emitLet(b, TyF32, RvScalarF32(slot)) }
 }
 
 // Compile-time int literal (ideal for static loop bounds & strides)
 pub verified def i32(v: Int): ExprI = {
-    let b = activeBuilder();
-    ExprI { id: emitLet(b, TyI32, RvLitI32(v)) }
+  let b = activeBuilder();
+  ExprI { id: emitLet(b, TyI32, RvLitI32(v)) }
 }
 
 // Lift a runtime 32-bit int into a lossless uniform scalar slot (0 recompilations when value changes!)
 pub verified def paramI32(v: Int): ExprI = {
-    let b = activeBuilder();
-    let slot = addScalarI32(b, v);
-    ExprI { id: emitLet(b, TyI32, RvScalarI32(slot)) }
+  let b = activeBuilder();
+  let slot = addScalarI32(b, v);
+  ExprI { id: emitLet(b, TyI32, RvScalarI32(slot)) }
 }
 
 pub verified def boolLit(v: Bool): ExprB = {
-    let b = activeBuilder();
-    ExprB { id: emitLet(b, TyBool, RvLitBool(v)) }
+  let b = activeBuilder();
+  ExprB { id: emitLet(b, TyBool, RvLitBool(v)) }
 }
 
 // Thread / block / grid intrinsics (1D & 2D grid, no `b` argument needed!)
 pub verified def threadId(): ExprI = { let b = activeBuilder(); ExprI { id: emitLet(b, TyI32, RvThreadId) } }
-pub verified def blockId(): ExprI  = { let b = activeBuilder(); ExprI { id: emitLet(b, TyI32, RvBlockId) } }
+pub verified def blockId(): ExprI = { let b = activeBuilder(); ExprI { id: emitLet(b, TyI32, RvBlockId) } }
 pub verified def blockIdY(): ExprI = { let b = activeBuilder(); ExprI { id: emitLet(b, TyI32, RvBlockIdY) } }
-pub verified def localId(): ExprI  = { let b = activeBuilder(); ExprI { id: emitLet(b, TyI32, RvLocalId) } }
-pub verified def gridDim(): ExprI  = { let b = activeBuilder(); ExprI { id: emitLet(b, TyI32, RvGridDim) } }
+pub verified def localId(): ExprI = { let b = activeBuilder(); ExprI { id: emitLet(b, TyI32, RvLocalId) } }
+pub verified def gridDim(): ExprI = { let b = activeBuilder(); ExprI { id: emitLet(b, TyI32, RvGridDim) } }
 pub verified def gridDimY(): ExprI = { let b = activeBuilder(); ExprI { id: emitLet(b, TyI32, RvGridDimY) } }
 pub verified def blockDim(): ExprI = { let b = activeBuilder(); ExprI { id: emitLet(b, TyI32, RvBlockDim) } }
 
@@ -72,15 +72,15 @@ pub def groupId(): ExprI = blockId()
 
 // Warp / SIMDgroup hardware reductions (32-lane sum / max, broadcast to all lanes in the warp!)
 pub verified def warpReduceSum(x: ExprF): ExprF = {
-    let b = activeBuilder();
-    cellSet(b.hasBarrier, true);
-    ExprF { id: emitLet(b, TyF32, RvWarpReduceSum(x.id)) }
+  let b = activeBuilder();
+  cellSet(b.hasBarrier, true);
+  ExprF { id: emitLet(b, TyF32, RvWarpReduceSum(x.id)) }
 }
 
 pub verified def warpReduceMax(x: ExprF): ExprF = {
-    let b = activeBuilder();
-    cellSet(b.hasBarrier, true);
-    ExprF { id: emitLet(b, TyF32, RvWarpReduceMax(x.id)) }
+  let b = activeBuilder();
+  cellSet(b.hasBarrier, true);
+  ExprF { id: emitLet(b, TyF32, RvWarpReduceMax(x.id)) }
 }
 
 // ============================================================================
@@ -88,23 +88,23 @@ pub verified def warpReduceMax(x: ExprF): ExprF = {
 // ============================================================================
 
 verified def binF(op: BinOp, a: ExprF, c: ExprF): ExprF = {
-    let b = activeBuilder();
-    ExprF { id: emitLet(b, TyF32, RvBinary(op, a.id, c.id)) }
+  let b = activeBuilder();
+  ExprF { id: emitLet(b, TyF32, RvBinary(op, a.id, c.id)) }
 }
 
 verified def binI(op: BinOp, a: ExprI, c: ExprI): ExprI = {
-    let b = activeBuilder();
-    ExprI { id: emitLet(b, TyI32, RvBinary(op, a.id, c.id)) }
+  let b = activeBuilder();
+  ExprI { id: emitLet(b, TyI32, RvBinary(op, a.id, c.id)) }
 }
 
 verified def cmpF(op: BinOp, a: ExprF, c: ExprF): ExprB = {
-    let b = activeBuilder();
-    ExprB { id: emitLet(b, TyBool, RvBinary(op, a.id, c.id)) }
+  let b = activeBuilder();
+  ExprB { id: emitLet(b, TyBool, RvBinary(op, a.id, c.id)) }
 }
 
 verified def cmpI(op: BinOp, a: ExprI, c: ExprI): ExprB = {
-    let b = activeBuilder();
-    ExprB { id: emitLet(b, TyBool, RvBinary(op, a.id, c.id)) }
+  let b = activeBuilder();
+  ExprB { id: emitLet(b, TyBool, RvBinary(op, a.id, c.id)) }
 }
 
 // ExprF <-> ExprF
@@ -167,66 +167,66 @@ pub verified def shrI(a: ExprI, c: ExprI): ExprI = binI(OpShr, a, c)
 
 /// Ergonomic kernel comparison operators returning `ExprB` (`<~`, `<=~`, `>~`, `>=~`, `==~`, `!=~`).
 pub concept KernelCmp a b {
-    def (<~)(x: a, y: b): ExprB,
-    def (<=~)(x: a, y: b): ExprB,
-    def (>~)(x: a, y: b): ExprB,
-    def (>=~)(x: a, y: b): ExprB,
-    def (==~)(x: a, y: b): ExprB,
-    def (!=~)(x: a, y: b): ExprB
+  def (<~)(x: a, y: b): ExprB,
+  def (<=~)(x: a, y: b): ExprB,
+  def (>~)(x: a, y: b): ExprB,
+  def (>=~)(x: a, y: b): ExprB,
+  def (==~)(x: a, y: b): ExprB,
+  def (!=~)(x: a, y: b): ExprB
 }
 
 instance KernelCmp ExprF ExprF {
-    def (<~)(a: ExprF, c: ExprF): ExprB = cmpF(OpLt, a, c)
-    def (<=~)(a: ExprF, c: ExprF): ExprB = cmpF(OpLe, a, c)
-    def (>~)(a: ExprF, c: ExprF): ExprB = cmpF(OpGt, a, c)
-    def (>=~)(a: ExprF, c: ExprF): ExprB = cmpF(OpGe, a, c)
-    def (==~)(a: ExprF, c: ExprF): ExprB = cmpF(OpEq, a, c)
-    def (!=~)(a: ExprF, c: ExprF): ExprB = cmpF(OpNe, a, c)
+  def (<~)(a: ExprF, c: ExprF): ExprB = cmpF(OpLt, a, c)
+  def (<=~)(a: ExprF, c: ExprF): ExprB = cmpF(OpLe, a, c)
+  def (>~)(a: ExprF, c: ExprF): ExprB = cmpF(OpGt, a, c)
+  def (>=~)(a: ExprF, c: ExprF): ExprB = cmpF(OpGe, a, c)
+  def (==~)(a: ExprF, c: ExprF): ExprB = cmpF(OpEq, a, c)
+  def (!=~)(a: ExprF, c: ExprF): ExprB = cmpF(OpNe, a, c)
 }
 
 instance KernelCmp ExprF Float {
-    def (<~)(a: ExprF, c: Float): ExprB = cmpF(OpLt, a, f32(c))
-    def (<=~)(a: ExprF, c: Float): ExprB = cmpF(OpLe, a, f32(c))
-    def (>~)(a: ExprF, c: Float): ExprB = cmpF(OpGt, a, f32(c))
-    def (>=~)(a: ExprF, c: Float): ExprB = cmpF(OpGe, a, f32(c))
-    def (==~)(a: ExprF, c: Float): ExprB = cmpF(OpEq, a, f32(c))
-    def (!=~)(a: ExprF, c: Float): ExprB = cmpF(OpNe, a, f32(c))
+  def (<~)(a: ExprF, c: Float): ExprB = cmpF(OpLt, a, f32(c))
+  def (<=~)(a: ExprF, c: Float): ExprB = cmpF(OpLe, a, f32(c))
+  def (>~)(a: ExprF, c: Float): ExprB = cmpF(OpGt, a, f32(c))
+  def (>=~)(a: ExprF, c: Float): ExprB = cmpF(OpGe, a, f32(c))
+  def (==~)(a: ExprF, c: Float): ExprB = cmpF(OpEq, a, f32(c))
+  def (!=~)(a: ExprF, c: Float): ExprB = cmpF(OpNe, a, f32(c))
 }
 
 instance KernelCmp Float ExprF {
-    def (<~)(a: Float, c: ExprF): ExprB = cmpF(OpLt, f32(a), c)
-    def (<=~)(a: Float, c: ExprF): ExprB = cmpF(OpLe, f32(a), c)
-    def (>~)(a: Float, c: ExprF): ExprB = cmpF(OpGt, f32(a), c)
-    def (>=~)(a: Float, c: ExprF): ExprB = cmpF(OpGe, f32(a), c)
-    def (==~)(a: Float, c: ExprF): ExprB = cmpF(OpEq, f32(a), c)
-    def (!=~)(a: Float, c: ExprF): ExprB = cmpF(OpNe, f32(a), c)
+  def (<~)(a: Float, c: ExprF): ExprB = cmpF(OpLt, f32(a), c)
+  def (<=~)(a: Float, c: ExprF): ExprB = cmpF(OpLe, f32(a), c)
+  def (>~)(a: Float, c: ExprF): ExprB = cmpF(OpGt, f32(a), c)
+  def (>=~)(a: Float, c: ExprF): ExprB = cmpF(OpGe, f32(a), c)
+  def (==~)(a: Float, c: ExprF): ExprB = cmpF(OpEq, f32(a), c)
+  def (!=~)(a: Float, c: ExprF): ExprB = cmpF(OpNe, f32(a), c)
 }
 
 instance KernelCmp ExprI ExprI {
-    def (<~)(a: ExprI, c: ExprI): ExprB = cmpI(OpLt, a, c)
-    def (<=~)(a: ExprI, c: ExprI): ExprB = cmpI(OpLe, a, c)
-    def (>~)(a: ExprI, c: ExprI): ExprB = cmpI(OpGt, a, c)
-    def (>=~)(a: ExprI, c: ExprI): ExprB = cmpI(OpGe, a, c)
-    def (==~)(a: ExprI, c: ExprI): ExprB = cmpI(OpEq, a, c)
-    def (!=~)(a: ExprI, c: ExprI): ExprB = cmpI(OpNe, a, c)
+  def (<~)(a: ExprI, c: ExprI): ExprB = cmpI(OpLt, a, c)
+  def (<=~)(a: ExprI, c: ExprI): ExprB = cmpI(OpLe, a, c)
+  def (>~)(a: ExprI, c: ExprI): ExprB = cmpI(OpGt, a, c)
+  def (>=~)(a: ExprI, c: ExprI): ExprB = cmpI(OpGe, a, c)
+  def (==~)(a: ExprI, c: ExprI): ExprB = cmpI(OpEq, a, c)
+  def (!=~)(a: ExprI, c: ExprI): ExprB = cmpI(OpNe, a, c)
 }
 
 instance KernelCmp ExprI Int {
-    def (<~)(a: ExprI, c: Int): ExprB = cmpI(OpLt, a, i32(c))
-    def (<=~)(a: ExprI, c: Int): ExprB = cmpI(OpLe, a, i32(c))
-    def (>~)(a: ExprI, c: Int): ExprB = cmpI(OpGt, a, i32(c))
-    def (>=~)(a: ExprI, c: Int): ExprB = cmpI(OpGe, a, i32(c))
-    def (==~)(a: ExprI, c: Int): ExprB = cmpI(OpEq, a, i32(c))
-    def (!=~)(a: ExprI, c: Int): ExprB = cmpI(OpNe, a, i32(c))
+  def (<~)(a: ExprI, c: Int): ExprB = cmpI(OpLt, a, i32(c))
+  def (<=~)(a: ExprI, c: Int): ExprB = cmpI(OpLe, a, i32(c))
+  def (>~)(a: ExprI, c: Int): ExprB = cmpI(OpGt, a, i32(c))
+  def (>=~)(a: ExprI, c: Int): ExprB = cmpI(OpGe, a, i32(c))
+  def (==~)(a: ExprI, c: Int): ExprB = cmpI(OpEq, a, i32(c))
+  def (!=~)(a: ExprI, c: Int): ExprB = cmpI(OpNe, a, i32(c))
 }
 
 instance KernelCmp Int ExprI {
-    def (<~)(a: Int, c: ExprI): ExprB = cmpI(OpLt, i32(a), c)
-    def (<=~)(a: Int, c: ExprI): ExprB = cmpI(OpLe, i32(a), c)
-    def (>~)(a: Int, c: ExprI): ExprB = cmpI(OpGt, i32(a), c)
-    def (>=~)(a: Int, c: ExprI): ExprB = cmpI(OpGe, i32(a), c)
-    def (==~)(a: Int, c: ExprI): ExprB = cmpI(OpEq, i32(a), c)
-    def (!=~)(a: Int, c: ExprI): ExprB = cmpI(OpNe, i32(a), c)
+  def (<~)(a: Int, c: ExprI): ExprB = cmpI(OpLt, i32(a), c)
+  def (<=~)(a: Int, c: ExprI): ExprB = cmpI(OpLe, i32(a), c)
+  def (>~)(a: Int, c: ExprI): ExprB = cmpI(OpGt, i32(a), c)
+  def (>=~)(a: Int, c: ExprI): ExprB = cmpI(OpGe, i32(a), c)
+  def (==~)(a: Int, c: ExprI): ExprB = cmpI(OpEq, i32(a), c)
+  def (!=~)(a: Int, c: ExprI): ExprB = cmpI(OpNe, i32(a), c)
 }
 
 pub verified def ltF(a: ExprF, c: ExprF): ExprB = cmpF(OpLt, a, c)
@@ -244,30 +244,30 @@ pub verified def eqI(a: ExprI, c: ExprI): ExprB = cmpI(OpEq, a, c)
 pub verified def neI(a: ExprI, c: ExprI): ExprB = cmpI(OpNe, a, c)
 
 pub verified def andB(a: ExprB, c: ExprB): ExprB =
-    ExprB { id: emitLet(activeBuilder(), TyBool, RvBinary(OpAnd, a.id, c.id)) }
+  ExprB { id: emitLet(activeBuilder(), TyBool, RvBinary(OpAnd, a.id, c.id)) }
 pub verified def orB(a: ExprB, c: ExprB): ExprB =
-    ExprB { id: emitLet(activeBuilder(), TyBool, RvBinary(OpOr, a.id, c.id)) }
+  ExprB { id: emitLet(activeBuilder(), TyBool, RvBinary(OpOr, a.id, c.id)) }
 pub verified def notB(a: ExprB): ExprB =
-    ExprB { id: emitLet(activeBuilder(), TyBool, RvUnary(OpNot, a.id)) }
+  ExprB { id: emitLet(activeBuilder(), TyBool, RvUnary(OpNot, a.id)) }
 
 pub verified def selectF(cond: ExprB, t: ExprF, e: ExprF): ExprF =
-    ExprF { id: emitLet(activeBuilder(), TyF32, RvSelect(cond.id, t.id, e.id)) }
+  ExprF { id: emitLet(activeBuilder(), TyF32, RvSelect(cond.id, t.id, e.id)) }
 pub verified def selectI(cond: ExprB, t: ExprI, e: ExprI): ExprI =
-    ExprI { id: emitLet(activeBuilder(), TyI32, RvSelect(cond.id, t.id, e.id)) }
+  ExprI { id: emitLet(activeBuilder(), TyI32, RvSelect(cond.id, t.id, e.id)) }
 
 verified def unF(op: UnaryOp, x: ExprF): ExprF =
-    ExprF { id: emitLet(activeBuilder(), TyF32, RvUnary(op, x.id)) }
+  ExprF { id: emitLet(activeBuilder(), TyF32, RvUnary(op, x.id)) }
 
-pub verified def kAbs(x: ExprF): ExprF   = unF(OpAbs, x)
-pub verified def kSqrt(x: ExprF): ExprF  = unF(OpSqrt, x)
+pub verified def kAbs(x: ExprF): ExprF = unF(OpAbs, x)
+pub verified def kSqrt(x: ExprF): ExprF = unF(OpSqrt, x)
 pub verified def kRsqrt(x: ExprF): ExprF = unF(OpRsqrt, x)
-pub verified def kExp(x: ExprF): ExprF   = unF(OpExp, x)
-pub verified def kLog(x: ExprF): ExprF   = unF(OpLog, x)
-pub verified def kSin(x: ExprF): ExprF   = unF(OpSin, x)
-pub verified def kCos(x: ExprF): ExprF   = unF(OpCos, x)
-pub verified def kTanh(x: ExprF): ExprF  = unF(OpTanh, x)
+pub verified def kExp(x: ExprF): ExprF = unF(OpExp, x)
+pub verified def kLog(x: ExprF): ExprF = unF(OpLog, x)
+pub verified def kSin(x: ExprF): ExprF = unF(OpSin, x)
+pub verified def kCos(x: ExprF): ExprF = unF(OpCos, x)
+pub verified def kTanh(x: ExprF): ExprF = unF(OpTanh, x)
 pub verified def kFloor(x: ExprF): ExprF = unF(OpFloor, x)
-pub verified def kCeil(x: ExprF): ExprF  = unF(OpCeil, x)
+pub verified def kCeil(x: ExprF): ExprF = unF(OpCeil, x)
 pub verified def kMinF(a: ExprF, c: ExprF): ExprF = binF(OpMin, a, c)
 pub verified def kMaxF(a: ExprF, c: ExprF): ExprF = binF(OpMax, a, c)
 pub verified def kAtan2(y: ExprF, x: ExprF): ExprF = binF(OpAtan2, y, x)
@@ -289,73 +289,73 @@ instance !Send VarF
 instance !Send VarI
 
 pub verified def varNewF(init: ExprF): VarF = {
-    let b = activeBuilder();
-    let vid = allocVarId(b);
-    emitStmt(b, SAlloca(vid, TyF32, init.id));
-    VarF { varId: vid }
+  let b = activeBuilder();
+  let vid = allocVarId(b);
+  emitStmt(b, SAlloca(vid, TyF32, init.id));
+  VarF { varId: vid }
 }
 
 pub verified def varGetF(v: VarF): ExprF =
-    ExprF { id: emitLet(activeBuilder(), TyF32, RvLoadLocal(v.varId)) }
+  ExprF { id: emitLet(activeBuilder(), TyF32, RvLoadLocal(v.varId)) }
 
 pub verified def varSetF(v: VarF, val: ExprF): Void =
-    emitStmt(activeBuilder(), SStoreLocal(v.varId, val.id))
+  emitStmt(activeBuilder(), SStoreLocal(v.varId, val.id))
 
 pub verified def varAddF(v: VarF, delta: ExprF): Void =
-    varSetF(v, varGetF(v) + delta)
+  varSetF(v, varGetF(v) + delta)
 
 pub verified def varNewI(init: ExprI): VarI = {
-    let b = activeBuilder();
-    let vid = allocVarId(b);
-    emitStmt(b, SAlloca(vid, TyI32, init.id));
-    VarI { varId: vid }
+  let b = activeBuilder();
+  let vid = allocVarId(b);
+  emitStmt(b, SAlloca(vid, TyI32, init.id));
+  VarI { varId: vid }
 }
 
 pub verified def varGetI(v: VarI): ExprI =
-    ExprI { id: emitLet(activeBuilder(), TyI32, RvLoadLocal(v.varId)) }
+  ExprI { id: emitLet(activeBuilder(), TyI32, RvLoadLocal(v.varId)) }
 
 pub verified def varSetI(v: VarI, val: ExprI): Void =
-    emitStmt(activeBuilder(), SStoreLocal(v.varId, val.id))
+  emitStmt(activeBuilder(), SStoreLocal(v.varId, val.id))
 
 pub verified def varAddI(v: VarI, delta: ExprI): Void =
-    varSetI(v, varGetI(v) + delta)
+  varSetI(v, varGetI(v) + delta)
 
 /// Unified mutable local variable operations (`val`, `:=`, `:+`).
 pub concept KVar v e | v -> e {
-    def val(v: v): e,
-    def (:=)(v: v, x: e): Void,
-    def (:+)(v: v, x: e): Void
+  def val(v: v): e,
+  def (:=)(v: v, x: e): Void,
+  def (:+)(v: v, x: e): Void
 }
 
 /// Polymorphic mutable local variable constructor (`kVar(0.0)`, `kVar(0)`, `kVar(expr)`).
 pub concept KVarInit e v | e -> v {
-    def kVar(init: e): v
+  def kVar(init: e): v
 }
 
 instance KVar VarF ExprF {
-    def val(v: VarF): ExprF = varGetF(v)
-    def (:=)(v: VarF, x: ExprF): Void = varSetF(v, x)
-    def (:+)(v: VarF, x: ExprF): Void = varAddF(v, x)
+  def val(v: VarF): ExprF = varGetF(v)
+  def (:=)(v: VarF, x: ExprF): Void = varSetF(v, x)
+  def (:+)(v: VarF, x: ExprF): Void = varAddF(v, x)
 }
 
 instance KVar VarI ExprI {
-    def val(v: VarI): ExprI = varGetI(v)
-    def (:=)(v: VarI, x: ExprI): Void = varSetI(v, x)
-    def (:+)(v: VarI, x: ExprI): Void = varAddI(v, x)
+  def val(v: VarI): ExprI = varGetI(v)
+  def (:=)(v: VarI, x: ExprI): Void = varSetI(v, x)
+  def (:+)(v: VarI, x: ExprI): Void = varAddI(v, x)
 }
 
 instance KVarInit ExprF VarF { def kVar(init: ExprF): VarF = varNewF(init) }
 instance KVarInit ExprI VarI { def kVar(init: ExprI): VarI = varNewI(init) }
 instance KVarInit Float VarF { def kVar(init: Float): VarF = varNewF(f32(init)) }
-instance KVarInit Int VarI   { def kVar(init: Int): VarI   = varNewI(i32(init)) }
+instance KVarInit Int VarI { def kVar(init: Int): VarI = varNewI(i32(init)) }
 
 /// Unified 1D indexed read (`h @ idx`) and write (`kWrite(h, idx, v)`) for fields and shared memory.
 pub concept KRead h e | h -> e {
-    def (@@)(h: h, idx: ExprI): e
+  def (@@)(h: h, idx: ExprI): e
 }
 
 pub concept KWrite h e | h -> e {
-    def kWrite(h: h, idx: ExprI, v: e): Void
+  def kWrite(h: h, idx: ExprI, v: e): Void
 }
 
 instance KRead SharedF ExprF { def (@@)(sh: SharedF, idx: ExprI): ExprF = sharedReadF(sh, idx) }
@@ -374,26 +374,26 @@ instance !Send SharedF
 instance !Send SharedI
 
 pub verified def sharedNewF(len: Int): SharedF = {
-    let slot = addSharedDecl(activeBuilder(), TyF32, len);
-    SharedF { slot: slot, len: len }
+  let slot = addSharedDecl(activeBuilder(), TyF32, len);
+  SharedF { slot: slot, len: len }
 }
 
 pub verified def sharedNewI(len: Int): SharedI = {
-    let slot = addSharedDecl(activeBuilder(), TyI32, len);
-    SharedI { slot: slot, len: len }
+  let slot = addSharedDecl(activeBuilder(), TyI32, len);
+  SharedI { slot: slot, len: len }
 }
 
 pub verified def sharedReadF(sh: SharedF, idx: ExprI): ExprF =
-    ExprF { id: emitLet(activeBuilder(), TyF32, RvLoadShared(sh.slot, TyF32, idx.id)) }
+  ExprF { id: emitLet(activeBuilder(), TyF32, RvLoadShared(sh.slot, TyF32, idx.id)) }
 
 pub verified def sharedWriteF(sh: SharedF, idx: ExprI, val: ExprF): Void =
-    emitStmt(activeBuilder(), SStoreShared(sh.slot, TyF32, idx.id, val.id))
+  emitStmt(activeBuilder(), SStoreShared(sh.slot, TyF32, idx.id, val.id))
 
 pub verified def sharedReadI(sh: SharedI, idx: ExprI): ExprI =
-    ExprI { id: emitLet(activeBuilder(), TyI32, RvLoadShared(sh.slot, TyI32, idx.id)) }
+  ExprI { id: emitLet(activeBuilder(), TyI32, RvLoadShared(sh.slot, TyI32, idx.id)) }
 
 pub verified def sharedWriteI(sh: SharedI, idx: ExprI, val: ExprI): Void =
-    emitStmt(activeBuilder(), SStoreShared(sh.slot, TyI32, idx.id, val.id))
+  emitStmt(activeBuilder(), SStoreShared(sh.slot, TyI32, idx.id, val.id))
 
 pub def sharedMemF(len: Int): SharedF = sharedNewF(len)
 pub def sharedMemI(len: Int): SharedI = sharedNewI(len)
@@ -409,46 +409,46 @@ pub verified def barrier(): Void = emitStmt(activeBuilder(), SBarrier)
 // ============================================================================
 
 pub verified def ifThen(cond: ExprB, thenFn: () -> Void): Void = {
-    let b = activeBuilder();
-    let _ = builderPushBlock(b);
-    thenFn();
-    let thenStmts = builderPopBlock(b);
-    emitStmt(b, SIf(cond.id, thenStmts, std.vec.vecNew()))
+  let b = activeBuilder();
+  let _ = builderPushBlock(b);
+  thenFn();
+  let thenStmts = builderPopBlock(b);
+  emitStmt(b, SIf(cond.id, thenStmts, std.vec.vecNew()))
 }
 
 pub verified def ifThenElse(cond: ExprB, thenFn: () -> Void, elseFn: () -> Void): Void = {
-    let b = activeBuilder();
-    let _ = builderPushBlock(b);
-    thenFn();
-    let thenStmts = builderPopBlock(b);
-    let _ = builderPushBlock(b);
-    elseFn();
-    let elseStmts = builderPopBlock(b);
-    emitStmt(b, SIf(cond.id, thenStmts, elseStmts))
+  let b = activeBuilder();
+  let _ = builderPushBlock(b);
+  thenFn();
+  let thenStmts = builderPopBlock(b);
+  let _ = builderPushBlock(b);
+  elseFn();
+  let elseStmts = builderPopBlock(b);
+  emitStmt(b, SIf(cond.id, thenStmts, elseStmts))
 }
 
 pub verified def forRangeStep(lo: ExprI, hi: ExprI, step: ExprI, bodyFn: (ExprI) -> Void): Void = {
-    let b = activeBuilder();
-    let ivVar = allocVarId(b);
-    let _ = builderPushBlock(b);
-    let ivExpr = ExprI { id: emitLet(b, TyI32, RvLoadLocal(ivVar)) };
-    bodyFn(ivExpr);
-    let bodyStmts = builderPopBlock(b);
-    emitStmt(b, SFor(ivVar, lo.id, hi.id, step.id, bodyStmts))
+  let b = activeBuilder();
+  let ivVar = allocVarId(b);
+  let _ = builderPushBlock(b);
+  let ivExpr = ExprI { id: emitLet(b, TyI32, RvLoadLocal(ivVar)) };
+  bodyFn(ivExpr);
+  let bodyStmts = builderPopBlock(b);
+  emitStmt(b, SFor(ivVar, lo.id, hi.id, step.id, bodyStmts))
 }
 
 pub verified def forRange(lo: Int, hi: Int, bodyFn: (ExprI) -> Void): Void =
-    forRangeStep(i32(lo), i32(hi), i32(1), bodyFn)
+  forRangeStep(i32(lo), i32(hi), i32(1), bodyFn)
 
 pub verified def whileLoop(condFn: () -> ExprB, bodyFn: () -> Void): Void = {
-    let b = activeBuilder();
-    let _ = builderPushBlock(b);
-    let c = condFn();
-    let condStmts = builderPopBlock(b);
-    let _ = builderPushBlock(b);
-    bodyFn();
-    let bodyStmts = builderPopBlock(b);
-    emitStmt(b, SWhile(condStmts, c.id, bodyStmts))
+  let b = activeBuilder();
+  let _ = builderPushBlock(b);
+  let c = condFn();
+  let condStmts = builderPopBlock(b);
+  let _ = builderPushBlock(b);
+  bodyFn();
+  let bodyStmts = builderPopBlock(b);
+  emitStmt(b, SWhile(condStmts, c.id, bodyStmts))
 }
 
 // ============================================================================
@@ -456,60 +456,60 @@ pub verified def whileLoop(condFn: () -> ExprB, bodyFn: () -> Void): Void = {
 // ============================================================================
 
 pub verified def bufReadF(slot: Int, idx: ExprI): ExprF =
-    ExprF { id: emitLet(activeBuilder(), TyF32, RvLoadBuf(slot, TyF32, idx.id)) }
+  ExprF { id: emitLet(activeBuilder(), TyF32, RvLoadBuf(slot, TyF32, idx.id)) }
 
 pub verified def bufWriteF(slot: Int, idx: ExprI, val: ExprF): Void =
-    emitStmt(activeBuilder(), SStoreBuf(slot, TyF32, idx.id, val.id))
+  emitStmt(activeBuilder(), SStoreBuf(slot, TyF32, idx.id, val.id))
 
 pub verified def bufAtomicAddF(slot: Int, idx: ExprI, val: ExprF): Void =
-    emitStmt(activeBuilder(), SAtomic(AtomAdd, slot, TyF32, idx.id, val.id))
+  emitStmt(activeBuilder(), SAtomic(AtomAdd, slot, TyF32, idx.id, val.id))
 
 pub verified def bufReadI(slot: Int, idx: ExprI): ExprI =
-    ExprI { id: emitLet(activeBuilder(), TyI32, RvLoadBuf(slot, TyI32, idx.id)) }
+  ExprI { id: emitLet(activeBuilder(), TyI32, RvLoadBuf(slot, TyI32, idx.id)) }
 
 pub verified def bufWriteI(slot: Int, idx: ExprI, val: ExprI): Void =
-    emitStmt(activeBuilder(), SStoreBuf(slot, TyI32, idx.id, val.id))
+  emitStmt(activeBuilder(), SStoreBuf(slot, TyI32, idx.id, val.id))
 
 pub verified def bufAtomicAddI(slot: Int, idx: ExprI, val: ExprI): Void =
-    emitStmt(activeBuilder(), SAtomic(AtomAdd, slot, TyI32, idx.id, val.id))
+  emitStmt(activeBuilder(), SAtomic(AtomAdd, slot, TyI32, idx.id, val.id))
 
 pub verified def bufAtomicOrI(slot: Int, idx: ExprI, val: ExprI): Void =
-    emitStmt(activeBuilder(), SAtomic(AtomOr, slot, TyI32, idx.id, val.id))
+  emitStmt(activeBuilder(), SAtomic(AtomOr, slot, TyI32, idx.id, val.id))
 
 // Half-precision (FP16 / BF16) storage loads & stores (auto-promoted to FP32 `ExprF` in registers!)
 pub verified def bufReadF16(slot: Int, idx: ExprI): ExprF =
-    ExprF { id: emitLet(activeBuilder(), TyF32, RvLoadBuf(slot, TyF16, idx.id)) }
+  ExprF { id: emitLet(activeBuilder(), TyF32, RvLoadBuf(slot, TyF16, idx.id)) }
 
 pub verified def bufWriteF16(slot: Int, idx: ExprI, val: ExprF): Void =
-    emitStmt(activeBuilder(), SStoreBuf(slot, TyF16, idx.id, val.id))
+  emitStmt(activeBuilder(), SStoreBuf(slot, TyF16, idx.id, val.id))
 
 pub verified def bufReadBF16(slot: Int, idx: ExprI): ExprF =
-    ExprF { id: emitLet(activeBuilder(), TyF32, RvLoadBuf(slot, TyBF16, idx.id)) }
+  ExprF { id: emitLet(activeBuilder(), TyF32, RvLoadBuf(slot, TyBF16, idx.id)) }
 
 pub verified def bufWriteBF16(slot: Int, idx: ExprI, val: ExprF): Void =
-    emitStmt(activeBuilder(), SStoreBuf(slot, TyBF16, idx.id, val.id))
+  emitStmt(activeBuilder(), SStoreBuf(slot, TyBF16, idx.id, val.id))
 
 pub def bufAtomicLoadF(slot: Int, i: ExprI): ExprF =
-    ExprF { id: emitLet(activeBuilder(), TyF32, RvAtomicLoad(slot, TyF32, i.id)) }
+  ExprF { id: emitLet(activeBuilder(), TyF32, RvAtomicLoad(slot, TyF32, i.id)) }
 pub def bufAtomicStoreF(slot: Int, i: ExprI, v: ExprF): Void =
-    emitStmt(activeBuilder(), SAtomicStore(slot, TyF32, i.id, v.id))
+  emitStmt(activeBuilder(), SAtomicStore(slot, TyF32, i.id, v.id))
 pub def bufAtomicLoadI(slot: Int, i: ExprI): ExprI =
-    ExprI { id: emitLet(activeBuilder(), TyI32, RvAtomicLoad(slot, TyI32, i.id)) }
+  ExprI { id: emitLet(activeBuilder(), TyI32, RvAtomicLoad(slot, TyI32, i.id)) }
 pub def bufAtomicStoreI(slot: Int, i: ExprI, v: ExprI): Void =
-    emitStmt(activeBuilder(), SAtomicStore(slot, TyI32, i.id, v.id))
+  emitStmt(activeBuilder(), SAtomicStore(slot, TyI32, i.id, v.id))
 pub def bufAtomicMinI(slot: Int, i: ExprI, v: ExprI): Void =
-    emitStmt(activeBuilder(), SAtomic(AtomMin, slot, TyI32, i.id, v.id))
+  emitStmt(activeBuilder(), SAtomic(AtomMin, slot, TyI32, i.id, v.id))
 pub def bufAtomicMaxI(slot: Int, i: ExprI, v: ExprI): Void =
-    emitStmt(activeBuilder(), SAtomic(AtomMax, slot, TyI32, i.id, v.id))
+  emitStmt(activeBuilder(), SAtomic(AtomMax, slot, TyI32, i.id, v.id))
 pub def bufAtomicFetchAddI(slot: Int, i: ExprI, v: ExprI): ExprI =
-    ExprI { id: emitLet(activeBuilder(), TyI32, RvAtomicFetchI(AtomAdd, slot, i.id, v.id)) }
+  ExprI { id: emitLet(activeBuilder(), TyI32, RvAtomicFetchI(AtomAdd, slot, i.id, v.id)) }
 pub def bufAtomicFetchMinI(slot: Int, i: ExprI, v: ExprI): ExprI =
-    ExprI { id: emitLet(activeBuilder(), TyI32, RvAtomicFetchI(AtomMin, slot, i.id, v.id)) }
+  ExprI { id: emitLet(activeBuilder(), TyI32, RvAtomicFetchI(AtomMin, slot, i.id, v.id)) }
 pub def bufAtomicFetchMaxI(slot: Int, i: ExprI, v: ExprI): ExprI =
-    ExprI { id: emitLet(activeBuilder(), TyI32, RvAtomicFetchI(AtomMax, slot, i.id, v.id)) }
+  ExprI { id: emitLet(activeBuilder(), TyI32, RvAtomicFetchI(AtomMax, slot, i.id, v.id)) }
 pub def bufAtomicFetchOrI(slot: Int, i: ExprI, v: ExprI): ExprI =
-    ExprI { id: emitLet(activeBuilder(), TyI32, RvAtomicFetchI(AtomOr, slot, i.id, v.id)) }
+  ExprI { id: emitLet(activeBuilder(), TyI32, RvAtomicFetchI(AtomOr, slot, i.id, v.id)) }
 
 /// Return the observed old value. Replace only if it equals expected.
 pub def bufAtomicCasI(slot: Int, i: ExprI, expected: ExprI, desired: ExprI): ExprI =
-    ExprI { id: emitLet(activeBuilder(), TyI32, RvAtomicCasI(slot, i.id, expected.id, desired.id)) }
+  ExprI { id: emitLet(activeBuilder(), TyI32, RvAtomicCasI(slot, i.id, expected.id, desired.id)) }

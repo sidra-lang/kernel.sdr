@@ -8,110 +8,110 @@
 use kernel.device.Device
 use kernel.edsl.{ExprI, ExprB, i32, eqI, modI, ifThen}
 use kernel.field.{
-    FieldElem, AoS, FieldI, field1DI, fieldZeroI, fieldGet1I, useFieldI, read1I, write1I, atomicOr1I,
-    StructField, structField1D, sfZero, sfGet1, StructHandle, HandleI, useStruct,
-    read1, write1, atomicAdd1
+  FieldElem, AoS, FieldI, field1DI, fieldZeroI, fieldGet1I, useFieldI, read1I, write1I, atomicOr1I,
+  StructField, structField1D, sfZero, sfGet1, StructHandle, HandleI, useStruct,
+  read1, write1, atomicAdd1
 }
 
 pub data SparseField2D a {
-    nBlocksX: Int,
-    nBlocksY: Int,
-    blockSz: Int,
-    mask: FieldI,
-    cells: StructField a,
+  nBlocksX: Int,
+  nBlocksY: Int,
+  blockSz: Int,
+  mask: FieldI,
+  cells: StructField a,
 }
 
 pub def sparseField2D(dev: Device, nBlocksX: Int, nBlocksY: Int, blockSz: Int, numCh: Int): SparseField2D a = {
-    let totalBlocks = nBlocksX * nBlocksY;
-    let totalCells = totalBlocks * blockSz * blockSz;
-    SparseField2D {
-        nBlocksX: nBlocksX,
-        nBlocksY: nBlocksY,
-        blockSz: blockSz,
-        mask: field1DI(dev, totalBlocks),
-        cells: structField1D(dev, AoS, totalCells, numCh),
-    }
+  let totalBlocks = nBlocksX * nBlocksY;
+  let totalCells = totalBlocks * blockSz * blockSz;
+  SparseField2D {
+    nBlocksX: nBlocksX,
+    nBlocksY: nBlocksY,
+    blockSz: blockSz,
+    mask: field1DI(dev, totalBlocks),
+    cells: structField1D(dev, AoS, totalCells, numCh),
+  }
 }
 
 pub def sparseClear(sf: SparseField2D a): Void = {
-    fieldZeroI(sf.mask);
-    sfZero(sf.cells)
+  fieldZeroI(sf.mask);
+  sfZero(sf.cells)
 }
 
 pub def sparseActiveBlockCount(sf: SparseField2D a): Int = {
-    let total = sf.nBlocksX * sf.nBlocksY;
-    let cnt = cellNew(0);
-    let i = cellNew(0);
-    while (cellGet(i) < total) {
-        if (fieldGet1I(sf.mask, cellGet(i)) != 0) cellSet(cnt, cellGet(cnt) + 1) else ();
-        cellSet(i, cellGet(i) + 1)
-    };
-    cellGet(cnt)
+  let total = sf.nBlocksX * sf.nBlocksY;
+  let cnt = cellNew(0);
+  let i = cellNew(0);
+  while (cellGet(i) < total) {
+    if (fieldGet1I(sf.mask, cellGet(i)) != 0) cellSet(cnt, cellGet(cnt) + 1) else ();
+    cellSet(i, cellGet(i) + 1)
+  };
+  cellGet(cnt)
 }
 
 pub def sparseGet2(sf: SparseField2D a, x: Int, y: Int, ch: Int): Float =
-    if (sf.blockSz <= 0) 0.0
+  if (sf.blockSz <= 0) 0.0
+  else {
+    let bx = x / sf.blockSz;
+    let by = y / sf.blockSz;
+    let bIdx = bx * sf.nBlocksY + by;
+    if (fieldGet1I(sf.mask, bIdx) == 0) 0.0
     else {
-        let bx = x / sf.blockSz;
-        let by = y / sf.blockSz;
-        let bIdx = bx * sf.nBlocksY + by;
-        if (fieldGet1I(sf.mask, bIdx) == 0) 0.0
-        else {
-            let lx = x % sf.blockSz;
-            let ly = y % sf.blockSz;
-            let cellIdx = bIdx * (sf.blockSz * sf.blockSz) + lx * sf.blockSz + ly;
-            sfGet1(sf.cells, cellIdx, ch)
-        }
+      let lx = x % sf.blockSz;
+      let ly = y % sf.blockSz;
+      let cellIdx = bIdx * (sf.blockSz * sf.blockSz) + lx * sf.blockSz + ly;
+      sfGet1(sf.cells, cellIdx, ch)
     }
+  }
 
 pub data SparseHandle2D a {
-    nBlocksY: Int,
-    blockSz: Int,
-    maskH: HandleI,
-    cellsH: StructHandle a,
+  nBlocksY: Int,
+  blockSz: Int,
+  maskH: HandleI,
+  cellsH: StructHandle a,
 }
 
 pub def useSparse2D(sf: SparseField2D a): SparseHandle2D a =
-    SparseHandle2D {
-        nBlocksY: sf.nBlocksY,
-        blockSz: sf.blockSz,
-        maskH: useFieldI(sf.mask),
-        cellsH: useStruct(sf.cells),
-    }
+  SparseHandle2D {
+    nBlocksY: sf.nBlocksY,
+    blockSz: sf.blockSz,
+    maskH: useFieldI(sf.mask),
+    cellsH: useStruct(sf.cells),
+  }
 
 verified def sparseCellIdx(h: SparseHandle2D a, x: ExprI, y: ExprI): (ExprI, ExprI) = {
-    let bx = x / h.blockSz;
-    let by = y / h.blockSz;
-    let lx = modI(x, i32(h.blockSz));
-    let ly = modI(y, i32(h.blockSz));
-    let bIdx = bx * h.nBlocksY + by;
-    let cellIdx = bIdx * (h.blockSz * h.blockSz) + lx * h.blockSz + ly;
-    (bIdx, cellIdx)
+  let bx = x / h.blockSz;
+  let by = y / h.blockSz;
+  let lx = modI(x, i32(h.blockSz));
+  let ly = modI(y, i32(h.blockSz));
+  let bIdx = bx * h.nBlocksY + by;
+  let cellIdx = bIdx * (h.blockSz * h.blockSz) + lx * h.blockSz + ly;
+  (bIdx, cellIdx)
 }
 
 pub def sparseActivateBlock(h: SparseHandle2D a, bIdx: ExprI): Void =
-    atomicOr1I(h.maskH, bIdx, i32(1))
+  atomicOr1I(h.maskH, bIdx, i32(1))
 
 pub def sparseIsBlockActive(h: SparseHandle2D a, bIdx: ExprI): ExprB =
-    eqI(read1I(h.maskH, bIdx), i32(1))
+  eqI(read1I(h.maskH, bIdx), i32(1))
 
 pub def sparseWrite2(h: SparseHandle2D a, x: ExprI, y: ExprI, val: a): Void = {
-    let (bIdx, cellIdx) = sparseCellIdx(h, x, y);
-    sparseActivateBlock(h, bIdx);
-    write1(h.cellsH, cellIdx, val)
+  let (bIdx, cellIdx) = sparseCellIdx(h, x, y);
+  sparseActivateBlock(h, bIdx);
+  write1(h.cellsH, cellIdx, val)
 }
 
 pub def sparseAtomicAdd2(h: SparseHandle2D a, x: ExprI, y: ExprI, val: a): Void = {
-    let (bIdx, cellIdx) = sparseCellIdx(h, x, y);
-    sparseActivateBlock(h, bIdx);
-    atomicAdd1(h.cellsH, cellIdx, val)
+  let (bIdx, cellIdx) = sparseCellIdx(h, x, y);
+  sparseActivateBlock(h, bIdx);
+  atomicAdd1(h.cellsH, cellIdx, val)
 }
 
 pub def sparseRead2(h: SparseHandle2D a, x: ExprI, y: ExprI): a = {
-    let (_, cellIdx) = sparseCellIdx(h, x, y);
-    read1(h.cellsH, cellIdx)
+  let (_, cellIdx) = sparseCellIdx(h, x, y);
+  read1(h.cellsH, cellIdx)
 }
 
 // Guard a block-level body so inactive sparse blocks are skipped completely!
 pub def whenBlockActive(h: SparseHandle2D a, bIdx: ExprI, body: () -> Void): Void =
-    ifThen(sparseIsBlockActive(h, bIdx), body)
+  ifThen(sparseIsBlockActive(h, bIdx), body)

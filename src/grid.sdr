@@ -1,10 +1,10 @@
 // Pure verified grid-blocking and buffer-count arithmetic (`kernel.grid`).
 
 pub verified def safeBufCount(n: Int): Int
-    ensures r -> (n <= 0 ==> r == 1) && (n > 0 ==> r == n)
+  ensures r -> (n <= 0 ==> r == 1) && (n > 0 ==> r == n)
 = if (n > 0) n else 1
 
 pub verified def calcNumBlocks(n: Int, blockSize: Int): Int
-    ensures r -> ((n <= 0 || blockSize <= 0) ==> r == 0)
-        && ((n > 0 && blockSize > 0) ==> (r == ((n - 1) / blockSize) + 1 && r >= 1))
-= if (n <= 0 || blockSize <= 0) 0 else ((n - 1) / blockSize) + 1
+  ensures r -> ((n <= 0 || blockSize <= 0) ==> r == 0)
+  && ((n > 0 && blockSize > 0) ==> (r == ((n - 1) / blockSize) + 1 && r >= 1))
+  = if (n <= 0 || blockSize <= 0) 0 else ((n - 1) / blockSize) + 1

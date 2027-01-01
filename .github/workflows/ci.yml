@@ -55,6 +55,7 @@ jobs:
 
       - name: Typecheck, verify, docs & full CPU/Metal/CUDA-codegen/AD/SNode test suite
         run: |
+          sidra fmt --check
           sidra check
           sidra verify
           sidra verify --pkg kernel=src --src-root src tests/spec.sdr
@@ -146,6 +147,7 @@ jobs:
         env:
           MACOSX_DEPLOYMENT_TARGET: "14.0"
         run: |
+          sidra fmt --check
           sidra check
           sidra verify
           sidra verify --pkg kernel=src --src-root src tests/spec.sdr

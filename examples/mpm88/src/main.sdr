@@ -73,34 +73,35 @@ def main(): Void = {
   let col0 = (-16777216) | (245 << 16) | (195 << 8) | 66; // RGB(66, 195, 245)
   let col1 = (-16777216) | (98 << 16) | (126 << 8) | 255; // RGB(255, 126, 98)
 
-  let pyi = cellNew(0);
-  while (cellGet(pyi) < side) {
-    let pxi = cellNew(0);
-    while (cellGet(pxi) < side) {
-      let pid0 = cellGet(pyi) * side + cellGet(pxi);
-      let pid1 = nPerBlock + pid0;
-      let ox = intToFloat(cellGet(pxi)) * (0.22 / intToFloat(side));
-      let oy = intToFloat(cellGet(pyi)) * (0.22 / intToFloat(side));
+  for (pyi = 0) {
+    if (pyi < side) {
+      for (pxi = 0) {
+        if (pxi < side) {
+          let pid0 = pyi * side + pxi;
+          let pid1 = nPerBlock + pid0;
+          let ox = intToFloat(pxi) * (0.22 / intToFloat(side));
+          let oy = intToFloat(pyi) * (0.22 / intToFloat(side));
 
-      sfSet1(particles, pid0, 0, 0.16 + ox);
-      sfSet1(particles, pid0, 1, 0.52 + oy);
-      sfSet1(particles, pid0, 2, 1.35);
-      sfSet1(particles, pid0, 3, -0.35);
-      sfSet1(particles, pid0, 8, 1.0);
-      sfSet1(particles, pid0, 11, 1.0);
-      fieldSet1I(colors, pid0, col0);
+          sfSet1(particles, pid0, 0, 0.16 + ox);
+          sfSet1(particles, pid0, 1, 0.52 + oy);
+          sfSet1(particles, pid0, 2, 1.35);
+          sfSet1(particles, pid0, 3, -0.35);
+          sfSet1(particles, pid0, 8, 1.0);
+          sfSet1(particles, pid0, 11, 1.0);
+          fieldSet1I(colors, pid0, col0);
 
-      sfSet1(particles, pid1, 0, 0.62 + ox);
-      sfSet1(particles, pid1, 1, 0.44 + oy);
-      sfSet1(particles, pid1, 2, -1.35);
-      sfSet1(particles, pid1, 3, 0.15);
-      sfSet1(particles, pid1, 8, 1.0);
-      sfSet1(particles, pid1, 11, 1.0);
-      fieldSet1I(colors, pid1, col1);
-
-      cellSet(pxi, cellGet(pxi) + 1)
-    };
-    cellSet(pyi, cellGet(pyi) + 1)
+          sfSet1(particles, pid1, 0, 0.62 + ox);
+          sfSet1(particles, pid1, 1, 0.44 + oy);
+          sfSet1(particles, pid1, 2, -1.35);
+          sfSet1(particles, pid1, 3, 0.15);
+          sfSet1(particles, pid1, 8, 1.0);
+          sfSet1(particles, pid1, 11, 1.0);
+          fieldSet1I(colors, pid1, col1);
+          continue(pxi + 1)
+        } else ()
+      };
+      continue(pyi + 1)
+    } else ()
   };
 
   // Compile all 6 GPU kernels ONCE!
@@ -243,22 +244,24 @@ def main(): Void = {
 
   let nFrames = 90;
   let substeps = 25;
-  let f = cellNew(0);
-  while (cellGet(f) < nFrames) {
-    let s = cellNew(0);
-    while (cellGet(s) < substeps) {
-      dispatch(kClearGrid);
-      dispatch(kP2g);
-      dispatch(kGridOp);
-      dispatch(kG2p);
-      cellSet(s, cellGet(s) + 1)
-    };
-    dispatch(kClearBg);
-    dispatch(kDrawParticles);
-    sync(dev);
-    let path = outDir + "/frame_" + pad4(cellGet(f)) + ".ppm";
-    let _ = canvasSavePpm(canvas, path);
-    cellSet(f, cellGet(f) + 1)
+  for (f = 0) {
+    if (f < nFrames) {
+      for (s = 0) {
+        if (s < substeps) {
+          dispatch(kClearGrid);
+          dispatch(kP2g);
+          dispatch(kGridOp);
+          dispatch(kG2p);
+          continue(s + 1)
+        } else ()
+      };
+      dispatch(kClearBg);
+      dispatch(kDrawParticles);
+      sync(dev);
+      let path = outDir + "/frame_" + pad4(f) + ".ppm";
+      let _ = canvasSavePpm(canvas, path);
+      continue(f + 1)
+    } else ()
   };
   printLn("Rendered " + intToStr(nFrames) + " MPM88 frames to " + outDir)
 }

@@ -41,10 +41,11 @@ pub def sparseClear(sf: SparseField2D a): Void = {
 pub def sparseActiveBlockCount(sf: SparseField2D a): Int = {
   let total = sf.nBlocksX * sf.nBlocksY;
   let cnt = cellNew(0);
-  let i = cellNew(0);
-  while (cellGet(i) < total) {
-    if (fieldGet1I(sf.mask, cellGet(i)) != 0) cellSet(cnt, cellGet(cnt) + 1) else ();
-    cellSet(i, cellGet(i) + 1)
+  for (i = 0) {
+    if (i < total) {
+      if (fieldGet1I(sf.mask, i) != 0) cellSet(cnt, cellGet(cnt) + 1) else ();
+      continue(i + 1)
+    } else ()
   };
   cellGet(cnt)
 }

@@ -36,32 +36,32 @@ verified def wgslTy(ty: ScalarTy): String
 }
 
 verified def pushIndent(sb: Bytes, depth: Int): Void = {
-  let i = cell 0;
-  while (@i < depth) {
-    bytesPushStr(sb, "  ");
-    i <- @i + 1
+  for (i = 0) {
+    if (i < depth) {
+      bytesPushStr(sb, "  ");
+      continue(i + 1)
+    } else ()
   }
 }
 
 def usesWarpReduceStmts(stmts: Vec Stmt): Bool = {
-  let found = cell false;
-  let i = cell 0;
   let n = vecLen(stmts);
-  while (@i < n && !@found) {
-    match vecGet(stmts, @i) {
-      Some(st) -> match st {
-        SLet(_, _, RvWarpReduceSum(_)) -> found <- true,
-        SLet(_, _, RvWarpReduceMax(_)) -> found <- true,
-        SIf(_, tb, eb) -> if (usesWarpReduceStmts(tb) || usesWarpReduceStmts(eb)) found <- true else (),
-        SFor(_, _, _, _, body) -> if (usesWarpReduceStmts(body)) found <- true else (),
-        SWhile(cs, _, body) -> if (usesWarpReduceStmts(cs) || usesWarpReduceStmts(body)) found <- true else (),
-        _ -> (),
-      },
-      None -> (),
-    };
-    i <- @i + 1
-  };
-  @found
+  for (i = 0) {
+    if (i < n) {
+      let hit = match vecGet(stmts, i) {
+        Some(st) -> match st {
+          SLet(_, _, RvWarpReduceSum(_)) -> true,
+          SLet(_, _, RvWarpReduceMax(_)) -> true,
+          SIf(_, tb, eb) -> usesWarpReduceStmts(tb) || usesWarpReduceStmts(eb),
+          SFor(_, _, _, _, body) -> usesWarpReduceStmts(body),
+          SWhile(cs, _, body) -> usesWarpReduceStmts(cs) || usesWarpReduceStmts(body),
+          _ -> false,
+        },
+        None -> false,
+      };
+      if (hit) true else continue(i + 1)
+    } else false
+  }
 }
 
 def wgslLoadBufExpr(slot: Int, ty: ScalarTy, idxExpr: String, isAtomic: Bool, isWritten: Bool): String = {
@@ -256,317 +256,318 @@ verified def wgslTileBinExpr(op: BinOp, a: String, b: String): String = match op
 
 def emitWgslStmts(sb: Bytes, stmts: Vec Stmt, tiles: Vec TileDecl, atomics: Vec Bool, writtens: Vec Bool, depth: Int): Void = {
   let n = vecLen(stmts);
-  let i = cell 0;
-  while (@i < n) {
-    match vecGet(stmts, @i) {
-      Some(st) -> match st {
-        SLet(id, ty, RvWarpReduceSum(a)) -> {
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "sdr_warp_tmp[sdr_lid] = v"); bytesPushStr(sb, intToStr(a)); bytesPushStr(sb, ";\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "workgroupBarrier();\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "var v"); bytesPushStr(sb, intToStr(id)); bytesPushStr(sb, "_acc: f32 = 0.0;\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "{ let _wb = sdr_lid & (~31u); let _we = min(_wb + 32u, dims.y); for (var _wi: u32 = _wb; _wi < _we; _wi += 1u) { v");
-          bytesPushStr(sb, intToStr(id)); bytesPushStr(sb, "_acc += sdr_warp_tmp[_wi]; } }\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "workgroupBarrier();\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "let v"); bytesPushStr(sb, intToStr(id));
-          bytesPushStr(sb, ": "); bytesPushStr(sb, wgslTy(ty));
-          bytesPushStr(sb, " = v"); bytesPushStr(sb, intToStr(id)); bytesPushStr(sb, "_acc;\n")
-        },
-        SLet(id, ty, RvWarpReduceMax(a)) -> {
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "sdr_warp_tmp[sdr_lid] = v"); bytesPushStr(sb, intToStr(a)); bytesPushStr(sb, ";\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "workgroupBarrier();\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "var v"); bytesPushStr(sb, intToStr(id)); bytesPushStr(sb, "_acc: f32 = -3.4028234e38;\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "{ let _wb = sdr_lid & (~31u); let _we = min(_wb + 32u, dims.y); for (var _wi: u32 = _wb; _wi < _we; _wi += 1u) { v");
-          bytesPushStr(sb, intToStr(id)); bytesPushStr(sb, "_acc = max(v");
-          bytesPushStr(sb, intToStr(id)); bytesPushStr(sb, "_acc, sdr_warp_tmp[_wi]); } }\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "workgroupBarrier();\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "let v"); bytesPushStr(sb, intToStr(id));
-          bytesPushStr(sb, ": "); bytesPushStr(sb, wgslTy(ty));
-          bytesPushStr(sb, " = v"); bytesPushStr(sb, intToStr(id)); bytesPushStr(sb, "_acc;\n")
-        },
-        SLet(id, _, RvAtomicCasI(slot, idx, expected, desired)) -> {
-          // WGSL only exposes weak CAS. Retry spurious failure, never a real mismatch.
-          let out = "v" + intToStr(id);
-          let cmp = "v" + intToStr(expected);
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "var " + out + ": i32;\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "loop { let r = atomicCompareExchangeWeak(&b" + intToStr(slot)
-            + "[u32(v" + intToStr(idx) + ")], " + cmp + ", v" + intToStr(desired)
-            + "); " + out + " = r.old_value; if (r.exchanged || " + out + " != " + cmp + ") { break; } }\n")
-        },
-        SLet(id, ty, rv) -> {
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "let v"); bytesPushStr(sb, intToStr(id));
-          bytesPushStr(sb, ": "); bytesPushStr(sb, wgslTy(ty));
-          bytesPushStr(sb, " = "); emitWgslRVal(sb, rv, atomics, writtens); bytesPushStr(sb, ";\n")
-        },
-        SAlloca(vid, ty, initId) -> {
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "var l"); bytesPushStr(sb, intToStr(vid));
-          bytesPushStr(sb, ": "); bytesPushStr(sb, wgslTy(ty));
-          bytesPushStr(sb, " = v"); bytesPushStr(sb, intToStr(initId)); bytesPushStr(sb, ";\n")
-        },
-        SStoreLocal(vid, valId) -> {
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "l"); bytesPushStr(sb, intToStr(vid));
-          bytesPushStr(sb, " = v"); bytesPushStr(sb, intToStr(valId)); bytesPushStr(sb, ";\n")
-        },
-        SAtomicStore(slot, ty, idx, valId) ->
-          emitWgslStoreBuf(sb, slot, ty, "v" + intToStr(idx), "v" + intToStr(valId), true, depth),
-        SStoreBuf(slot, ty, idx, valId) ->
-          emitWgslStoreBuf(sb, slot, ty, "v" + intToStr(idx), "v" + intToStr(valId), slotFlag(atomics, slot), depth),
-        SStoreShared(slot, _, idx, valId) -> {
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "sh"); bytesPushStr(sb, intToStr(slot));
-          bytesPushStr(sb, "[u32(v"); bytesPushStr(sb, intToStr(idx));
-          bytesPushStr(sb, ")] = v"); bytesPushStr(sb, intToStr(valId)); bytesPushStr(sb, ";\n")
-        },
-        SAtomic(op, slot, ty, idx, valId) -> {
-          let bName = "b" + intToStr(slot);
-          pushIndent(sb, depth);
-          match (op, ty) {
-            (AtomAdd, TyF32) -> {
-              bytesPushStr(sb, "{ let _ai = u32(v"); bytesPushStr(sb, intToStr(idx));
-              bytesPushStr(sb, "); var _old: u32 = atomicLoad(&"); bytesPushStr(sb, bName);
-              bytesPushStr(sb, "[_ai]); loop { let _nxt: u32 = bitcast<u32>(bitcast<f32>(_old) + v");
-              bytesPushStr(sb, intToStr(valId));
-              bytesPushStr(sb, "); let _res = atomicCompareExchangeWeak(&"); bytesPushStr(sb, bName);
-              bytesPushStr(sb, "[_ai], _old, _nxt); if (_res.exchanged) { break; } _old = _res.old_value; } }\n")
-            },
-            (_, TyI32) -> bytesPushStr(sb, wgslFetch(op, slot, idx, valId) + ";\n"),
-            _ -> panic("unsupported WGSL atomic"),
-          }
-        },
-        SIf(c, tb, eb) -> {
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "if (v"); bytesPushStr(sb, intToStr(c)); bytesPushStr(sb, ") {\n");
-          emitWgslStmts(sb, tb, tiles, atomics, writtens, depth + 1);
-          if (vecLen(eb) > 0) {
+  for (i = 0) {
+    if (i < n) {
+      match vecGet(stmts, i) {
+        Some(st) -> match st {
+          SLet(id, ty, RvWarpReduceSum(a)) -> {
             pushIndent(sb, depth);
-            bytesPushStr(sb, "} else {\n");
-            emitWgslStmts(sb, eb, tiles, atomics, writtens, depth + 1);
+            bytesPushStr(sb, "sdr_warp_tmp[sdr_lid] = v"); bytesPushStr(sb, intToStr(a)); bytesPushStr(sb, ";\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "workgroupBarrier();\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "var v"); bytesPushStr(sb, intToStr(id)); bytesPushStr(sb, "_acc: f32 = 0.0;\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "{ let _wb = sdr_lid & (~31u); let _we = min(_wb + 32u, dims.y); for (var _wi: u32 = _wb; _wi < _we; _wi += 1u) { v");
+            bytesPushStr(sb, intToStr(id)); bytesPushStr(sb, "_acc += sdr_warp_tmp[_wi]; } }\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "workgroupBarrier();\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "let v"); bytesPushStr(sb, intToStr(id));
+            bytesPushStr(sb, ": "); bytesPushStr(sb, wgslTy(ty));
+            bytesPushStr(sb, " = v"); bytesPushStr(sb, intToStr(id)); bytesPushStr(sb, "_acc;\n")
+          },
+          SLet(id, ty, RvWarpReduceMax(a)) -> {
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "sdr_warp_tmp[sdr_lid] = v"); bytesPushStr(sb, intToStr(a)); bytesPushStr(sb, ";\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "workgroupBarrier();\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "var v"); bytesPushStr(sb, intToStr(id)); bytesPushStr(sb, "_acc: f32 = -3.4028234e38;\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "{ let _wb = sdr_lid & (~31u); let _we = min(_wb + 32u, dims.y); for (var _wi: u32 = _wb; _wi < _we; _wi += 1u) { v");
+            bytesPushStr(sb, intToStr(id)); bytesPushStr(sb, "_acc = max(v");
+            bytesPushStr(sb, intToStr(id)); bytesPushStr(sb, "_acc, sdr_warp_tmp[_wi]); } }\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "workgroupBarrier();\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "let v"); bytesPushStr(sb, intToStr(id));
+            bytesPushStr(sb, ": "); bytesPushStr(sb, wgslTy(ty));
+            bytesPushStr(sb, " = v"); bytesPushStr(sb, intToStr(id)); bytesPushStr(sb, "_acc;\n")
+          },
+          SLet(id, _, RvAtomicCasI(slot, idx, expected, desired)) -> {
+            // WGSL only exposes weak CAS. Retry spurious failure, never a real mismatch.
+            let out = "v" + intToStr(id);
+            let cmp = "v" + intToStr(expected);
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "var " + out + ": i32;\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "loop { let r = atomicCompareExchangeWeak(&b" + intToStr(slot)
+              + "[u32(v" + intToStr(idx) + ")], " + cmp + ", v" + intToStr(desired)
+              + "); " + out + " = r.old_value; if (r.exchanged || " + out + " != " + cmp + ") { break; } }\n")
+          },
+          SLet(id, ty, rv) -> {
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "let v"); bytesPushStr(sb, intToStr(id));
+            bytesPushStr(sb, ": "); bytesPushStr(sb, wgslTy(ty));
+            bytesPushStr(sb, " = "); emitWgslRVal(sb, rv, atomics, writtens); bytesPushStr(sb, ";\n")
+          },
+          SAlloca(vid, ty, initId) -> {
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "var l"); bytesPushStr(sb, intToStr(vid));
+            bytesPushStr(sb, ": "); bytesPushStr(sb, wgslTy(ty));
+            bytesPushStr(sb, " = v"); bytesPushStr(sb, intToStr(initId)); bytesPushStr(sb, ";\n")
+          },
+          SStoreLocal(vid, valId) -> {
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "l"); bytesPushStr(sb, intToStr(vid));
+            bytesPushStr(sb, " = v"); bytesPushStr(sb, intToStr(valId)); bytesPushStr(sb, ";\n")
+          },
+          SAtomicStore(slot, ty, idx, valId) ->
+            emitWgslStoreBuf(sb, slot, ty, "v" + intToStr(idx), "v" + intToStr(valId), true, depth),
+          SStoreBuf(slot, ty, idx, valId) ->
+            emitWgslStoreBuf(sb, slot, ty, "v" + intToStr(idx), "v" + intToStr(valId), slotFlag(atomics, slot), depth),
+          SStoreShared(slot, _, idx, valId) -> {
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "sh"); bytesPushStr(sb, intToStr(slot));
+            bytesPushStr(sb, "[u32(v"); bytesPushStr(sb, intToStr(idx));
+            bytesPushStr(sb, ")] = v"); bytesPushStr(sb, intToStr(valId)); bytesPushStr(sb, ";\n")
+          },
+          SAtomic(op, slot, ty, idx, valId) -> {
+            let bName = "b" + intToStr(slot);
+            pushIndent(sb, depth);
+            match (op, ty) {
+              (AtomAdd, TyF32) -> {
+                bytesPushStr(sb, "{ let _ai = u32(v"); bytesPushStr(sb, intToStr(idx));
+                bytesPushStr(sb, "); var _old: u32 = atomicLoad(&"); bytesPushStr(sb, bName);
+                bytesPushStr(sb, "[_ai]); loop { let _nxt: u32 = bitcast<u32>(bitcast<f32>(_old) + v");
+                bytesPushStr(sb, intToStr(valId));
+                bytesPushStr(sb, "); let _res = atomicCompareExchangeWeak(&"); bytesPushStr(sb, bName);
+                bytesPushStr(sb, "[_ai], _old, _nxt); if (_res.exchanged) { break; } _old = _res.old_value; } }\n")
+              },
+              (_, TyI32) -> bytesPushStr(sb, wgslFetch(op, slot, idx, valId) + ";\n"),
+              _ -> panic("unsupported WGSL atomic"),
+            }
+          },
+          SIf(c, tb, eb) -> {
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "if (v"); bytesPushStr(sb, intToStr(c)); bytesPushStr(sb, ") {\n");
+            emitWgslStmts(sb, tb, tiles, atomics, writtens, depth + 1);
+            if (vecLen(eb) > 0) {
+              pushIndent(sb, depth);
+              bytesPushStr(sb, "} else {\n");
+              emitWgslStmts(sb, eb, tiles, atomics, writtens, depth + 1);
+              pushIndent(sb, depth);
+              bytesPushStr(sb, "}\n")
+            } else {
+              pushIndent(sb, depth);
+              bytesPushStr(sb, "}\n")
+            }
+          },
+          SFor(iv, lo, hi, step, body) -> {
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "for (var l"); bytesPushStr(sb, intToStr(iv));
+            bytesPushStr(sb, ": i32 = v"); bytesPushStr(sb, intToStr(lo));
+            bytesPushStr(sb, "; l"); bytesPushStr(sb, intToStr(iv));
+            bytesPushStr(sb, " < v"); bytesPushStr(sb, intToStr(hi));
+            bytesPushStr(sb, "; l"); bytesPushStr(sb, intToStr(iv));
+            bytesPushStr(sb, " += v"); bytesPushStr(sb, intToStr(step));
+            bytesPushStr(sb, ") {\n");
+            emitWgslStmts(sb, body, tiles, atomics, writtens, depth + 1);
             pushIndent(sb, depth);
             bytesPushStr(sb, "}\n")
-          } else {
+          },
+          SWhile(cs, cv, body) -> {
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "loop {\n");
+            emitWgslStmts(sb, cs, tiles, atomics, writtens, depth + 1);
+            pushIndent(sb, depth + 1);
+            bytesPushStr(sb, "if (!v"); bytesPushStr(sb, intToStr(cv)); bytesPushStr(sb, ") { break; }\n");
+            emitWgslStmts(sb, body, tiles, atomics, writtens, depth + 1);
             pushIndent(sb, depth);
             bytesPushStr(sb, "}\n")
-          }
-        },
-        SFor(iv, lo, hi, step, body) -> {
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "for (var l"); bytesPushStr(sb, intToStr(iv));
-          bytesPushStr(sb, ": i32 = v"); bytesPushStr(sb, intToStr(lo));
-          bytesPushStr(sb, "; l"); bytesPushStr(sb, intToStr(iv));
-          bytesPushStr(sb, " < v"); bytesPushStr(sb, intToStr(hi));
-          bytesPushStr(sb, "; l"); bytesPushStr(sb, intToStr(iv));
-          bytesPushStr(sb, " += v"); bytesPushStr(sb, intToStr(step));
-          bytesPushStr(sb, ") {\n");
-          emitWgslStmts(sb, body, tiles, atomics, writtens, depth + 1);
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "}\n")
-        },
-        SWhile(cs, cv, body) -> {
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "loop {\n");
-          emitWgslStmts(sb, cs, tiles, atomics, writtens, depth + 1);
-          pushIndent(sb, depth + 1);
-          bytesPushStr(sb, "if (!v"); bytesPushStr(sb, intToStr(cv)); bytesPushStr(sb, ") { break; }\n");
-          emitWgslStmts(sb, body, tiles, atomics, writtens, depth + 1);
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "}\n")
-        },
-        SStorageBarrier -> {
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "storageBarrier();\n")
-        },
-        SBarrier -> {
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "workgroupBarrier();\n")
-        },
-        STileFill(tid, valId) -> {
-          let (r, c, _) = wgslTileInfo(tiles, tid);
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "for (var _i: i32 = i32(sdr_lid); _i < "); bytesPushStr(sb, intToStr(r * c));
-          bytesPushStr(sb, "; _i += i32(dims.y)) { t"); bytesPushStr(sb, intToStr(tid));
-          bytesPushStr(sb, "[u32(_i)] = v"); bytesPushStr(sb, intToStr(valId)); bytesPushStr(sb, "; }\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "workgroupBarrier();\n")
-        },
-        STileLoad(tid, slot, bty, ro, co, st, vr, vc, pv) -> {
-          let (r, c, _) = wgslTileInfo(tiles, tid);
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "for (var _i: i32 = i32(sdr_lid); _i < "); bytesPushStr(sb, intToStr(r * c));
-          bytesPushStr(sb, "; _i += i32(dims.y)) {\n");
-          pushIndent(sb, depth + 1);
-          bytesPushStr(sb, "let _r: i32 = _i / "); bytesPushStr(sb, intToStr(c));
-          bytesPushStr(sb, "; let _c: i32 = _i % "); bytesPushStr(sb, intToStr(c)); bytesPushStr(sb, ";\n");
-          pushIndent(sb, depth + 1);
-          bytesPushStr(sb, "let _gr: i32 = v"); bytesPushStr(sb, intToStr(ro));
-          bytesPushStr(sb, " + _r; let _gc: i32 = v"); bytesPushStr(sb, intToStr(co)); bytesPushStr(sb, " + _c;\n");
-          let rawLoad = wgslLoadBufExpr(
-            slot, bty,
-            "_gr * v" + intToStr(st) + " + _gc",
-            slotFlag(atomics, slot),
-            slotFlag(writtens, slot)
-          );
-          pushIndent(sb, depth + 1);
-          bytesPushStr(sb, "if (_gr >= 0 && _gr < v"); bytesPushStr(sb, intToStr(vr));
-          bytesPushStr(sb, " && _gc >= 0 && _gc < v"); bytesPushStr(sb, intToStr(vc));
-          bytesPushStr(sb, ") { t"); bytesPushStr(sb, intToStr(tid));
-          bytesPushStr(sb, "[u32(_i)] = "); bytesPushStr(sb, rawLoad);
-          bytesPushStr(sb, "; } else { t"); bytesPushStr(sb, intToStr(tid));
-          bytesPushStr(sb, "[u32(_i)] = v"); bytesPushStr(sb, intToStr(pv)); bytesPushStr(sb, "; }\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "}\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "workgroupBarrier();\n")
-        },
-        STileStore(tid, slot, bty, ro, co, st, vr, vc) -> {
-          let (r, c, _) = wgslTileInfo(tiles, tid);
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "for (var _i: i32 = i32(sdr_lid); _i < "); bytesPushStr(sb, intToStr(r * c));
-          bytesPushStr(sb, "; _i += i32(dims.y)) {\n");
-          pushIndent(sb, depth + 1);
-          bytesPushStr(sb, "let _r: i32 = _i / "); bytesPushStr(sb, intToStr(c));
-          bytesPushStr(sb, "; let _c: i32 = _i % "); bytesPushStr(sb, intToStr(c)); bytesPushStr(sb, ";\n");
-          pushIndent(sb, depth + 1);
-          bytesPushStr(sb, "let _gr: i32 = v"); bytesPushStr(sb, intToStr(ro));
-          bytesPushStr(sb, " + _r; let _gc: i32 = v"); bytesPushStr(sb, intToStr(co)); bytesPushStr(sb, " + _c;\n");
-          pushIndent(sb, depth + 1);
-          bytesPushStr(sb, "if (_gr >= 0 && _gr < v"); bytesPushStr(sb, intToStr(vr));
-          bytesPushStr(sb, " && _gc >= 0 && _gc < v"); bytesPushStr(sb, intToStr(vc)); bytesPushStr(sb, ") {\n");
-          emitWgslStoreBuf(
-            sb, slot, bty,
-            "_gr * v" + intToStr(st) + " + _gc",
-            "t" + intToStr(tid) + "[u32(_i)]",
-            slotFlag(atomics, slot),
-            depth + 2
-          );
-          pushIndent(sb, depth + 1);
-          bytesPushStr(sb, "}\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "}\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "workgroupBarrier();\n")
-        },
-        STileMma(d, a, b2, c) -> {
-          let (m, k, _) = wgslTileInfo(tiles, a);
-          let (_, n2, _) = wgslTileInfo(tiles, b2);
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "for (var _i: i32 = i32(sdr_lid); _i < "); bytesPushStr(sb, intToStr(m * n2));
-          bytesPushStr(sb, "; _i += i32(dims.y)) {\n");
-          pushIndent(sb, depth + 1);
-          bytesPushStr(sb, "let _r: i32 = _i / "); bytesPushStr(sb, intToStr(n2));
-          bytesPushStr(sb, "; let _c: i32 = _i % "); bytesPushStr(sb, intToStr(n2)); bytesPushStr(sb, ";\n");
-          pushIndent(sb, depth + 1);
-          bytesPushStr(sb, "var _acc: f32 = t"); bytesPushStr(sb, intToStr(c)); bytesPushStr(sb, "[u32(_i)];\n");
-          pushIndent(sb, depth + 1);
-          bytesPushStr(sb, "for (var _kk: i32 = 0; _kk < "); bytesPushStr(sb, intToStr(k));
-          bytesPushStr(sb, "; _kk += 1) { _acc += t"); bytesPushStr(sb, intToStr(a));
-          bytesPushStr(sb, "[u32(_r * "); bytesPushStr(sb, intToStr(k));
-          bytesPushStr(sb, " + _kk)] * t"); bytesPushStr(sb, intToStr(b2));
-          bytesPushStr(sb, "[u32(_kk * "); bytesPushStr(sb, intToStr(n2));
-          bytesPushStr(sb, " + _c)]; }\n");
-          pushIndent(sb, depth + 1);
-          bytesPushStr(sb, "t"); bytesPushStr(sb, intToStr(d)); bytesPushStr(sb, "[u32(_i)] = _acc;\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "}\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "workgroupBarrier();\n")
-        },
-        STileBin(op, d, l, r) -> {
-          let (rows, cols, _) = wgslTileInfo(tiles, d);
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "for (var _i: i32 = i32(sdr_lid); _i < "); bytesPushStr(sb, intToStr(rows * cols));
-          bytesPushStr(sb, "; _i += i32(dims.y)) { t"); bytesPushStr(sb, intToStr(d));
-          bytesPushStr(sb, "[u32(_i)] = ");
-          bytesPushStr(sb, wgslTileBinExpr(op, "t" + intToStr(l) + "[u32(_i)]", "t" + intToStr(r) + "[u32(_i)]"));
-          bytesPushStr(sb, "; }\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "workgroupBarrier();\n")
-        },
-        STileBinScalar(op, d, l, s) -> {
-          let (rows, cols, _) = wgslTileInfo(tiles, d);
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "for (var _i: i32 = i32(sdr_lid); _i < "); bytesPushStr(sb, intToStr(rows * cols));
-          bytesPushStr(sb, "; _i += i32(dims.y)) { t"); bytesPushStr(sb, intToStr(d));
-          bytesPushStr(sb, "[u32(_i)] = ");
-          bytesPushStr(sb, wgslTileBinExpr(op, "t" + intToStr(l) + "[u32(_i)]", "v" + intToStr(s)));
-          bytesPushStr(sb, "; }\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "workgroupBarrier();\n")
-        },
-        STileUnary(op, d, s) -> {
-          let (rows, cols, _) = wgslTileInfo(tiles, d);
-          let src = "t" + intToStr(s) + "[u32(_i)]";
-          let expr = match op {
-            OpExp -> "exp(" + src + ")",
-            OpNeg -> "(-" + src + ")",
-            OpAbs -> "abs(" + src + ")",
-            OpSqrt -> "sqrt(" + src + ")",
-            OpTanh -> "tanh(" + src + ")",
-            _ -> src,
-          };
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "for (var _i: i32 = i32(sdr_lid); _i < "); bytesPushStr(sb, intToStr(rows * cols));
-          bytesPushStr(sb, "; _i += i32(dims.y)) { t"); bytesPushStr(sb, intToStr(d));
-          bytesPushStr(sb, "[u32(_i)] = "); bytesPushStr(sb, expr); bytesPushStr(sb, "; }\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "workgroupBarrier();\n")
-        },
-        STileRowReduce(isMax, d, s) -> {
-          let (rows, cols, _) = wgslTileInfo(tiles, s);
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "for (var _r: i32 = i32(sdr_lid); _r < "); bytesPushStr(sb, intToStr(rows));
-          bytesPushStr(sb, "; _r += i32(dims.y)) {\n");
-          pushIndent(sb, depth + 1);
-          if (isMax) {
-            bytesPushStr(sb, "var _acc: f32 = -3.4028234e38;\n");
+          },
+          SStorageBarrier -> {
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "storageBarrier();\n")
+          },
+          SBarrier -> {
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "workgroupBarrier();\n")
+          },
+          STileFill(tid, valId) -> {
+            let (r, c, _) = wgslTileInfo(tiles, tid);
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "for (var _i: i32 = i32(sdr_lid); _i < "); bytesPushStr(sb, intToStr(r * c));
+            bytesPushStr(sb, "; _i += i32(dims.y)) { t"); bytesPushStr(sb, intToStr(tid));
+            bytesPushStr(sb, "[u32(_i)] = v"); bytesPushStr(sb, intToStr(valId)); bytesPushStr(sb, "; }\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "workgroupBarrier();\n")
+          },
+          STileLoad(tid, slot, bty, ro, co, st, vr, vc, pv) -> {
+            let (r, c, _) = wgslTileInfo(tiles, tid);
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "for (var _i: i32 = i32(sdr_lid); _i < "); bytesPushStr(sb, intToStr(r * c));
+            bytesPushStr(sb, "; _i += i32(dims.y)) {\n");
             pushIndent(sb, depth + 1);
-            bytesPushStr(sb, "for (var _c: i32 = 0; _c < "); bytesPushStr(sb, intToStr(cols));
-            bytesPushStr(sb, "; _c += 1) { _acc = max(_acc, t"); bytesPushStr(sb, intToStr(s));
-            bytesPushStr(sb, "[u32(_r * "); bytesPushStr(sb, intToStr(cols)); bytesPushStr(sb, " + _c)]); }\n")
-          } else {
-            bytesPushStr(sb, "var _acc: f32 = 0.0;\n");
+            bytesPushStr(sb, "let _r: i32 = _i / "); bytesPushStr(sb, intToStr(c));
+            bytesPushStr(sb, "; let _c: i32 = _i % "); bytesPushStr(sb, intToStr(c)); bytesPushStr(sb, ";\n");
             pushIndent(sb, depth + 1);
-            bytesPushStr(sb, "for (var _c: i32 = 0; _c < "); bytesPushStr(sb, intToStr(cols));
-            bytesPushStr(sb, "; _c += 1) { _acc += t"); bytesPushStr(sb, intToStr(s));
-            bytesPushStr(sb, "[u32(_r * "); bytesPushStr(sb, intToStr(cols)); bytesPushStr(sb, " + _c)]); }\n")
-          };
-          pushIndent(sb, depth + 1);
-          bytesPushStr(sb, "t"); bytesPushStr(sb, intToStr(d)); bytesPushStr(sb, "[u32(_r)] = _acc;\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "}\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "workgroupBarrier();\n")
+            bytesPushStr(sb, "let _gr: i32 = v"); bytesPushStr(sb, intToStr(ro));
+            bytesPushStr(sb, " + _r; let _gc: i32 = v"); bytesPushStr(sb, intToStr(co)); bytesPushStr(sb, " + _c;\n");
+            let rawLoad = wgslLoadBufExpr(
+              slot, bty,
+              "_gr * v" + intToStr(st) + " + _gc",
+              slotFlag(atomics, slot),
+              slotFlag(writtens, slot)
+            );
+            pushIndent(sb, depth + 1);
+            bytesPushStr(sb, "if (_gr >= 0 && _gr < v"); bytesPushStr(sb, intToStr(vr));
+            bytesPushStr(sb, " && _gc >= 0 && _gc < v"); bytesPushStr(sb, intToStr(vc));
+            bytesPushStr(sb, ") { t"); bytesPushStr(sb, intToStr(tid));
+            bytesPushStr(sb, "[u32(_i)] = "); bytesPushStr(sb, rawLoad);
+            bytesPushStr(sb, "; } else { t"); bytesPushStr(sb, intToStr(tid));
+            bytesPushStr(sb, "[u32(_i)] = v"); bytesPushStr(sb, intToStr(pv)); bytesPushStr(sb, "; }\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "}\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "workgroupBarrier();\n")
+          },
+          STileStore(tid, slot, bty, ro, co, st, vr, vc) -> {
+            let (r, c, _) = wgslTileInfo(tiles, tid);
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "for (var _i: i32 = i32(sdr_lid); _i < "); bytesPushStr(sb, intToStr(r * c));
+            bytesPushStr(sb, "; _i += i32(dims.y)) {\n");
+            pushIndent(sb, depth + 1);
+            bytesPushStr(sb, "let _r: i32 = _i / "); bytesPushStr(sb, intToStr(c));
+            bytesPushStr(sb, "; let _c: i32 = _i % "); bytesPushStr(sb, intToStr(c)); bytesPushStr(sb, ";\n");
+            pushIndent(sb, depth + 1);
+            bytesPushStr(sb, "let _gr: i32 = v"); bytesPushStr(sb, intToStr(ro));
+            bytesPushStr(sb, " + _r; let _gc: i32 = v"); bytesPushStr(sb, intToStr(co)); bytesPushStr(sb, " + _c;\n");
+            pushIndent(sb, depth + 1);
+            bytesPushStr(sb, "if (_gr >= 0 && _gr < v"); bytesPushStr(sb, intToStr(vr));
+            bytesPushStr(sb, " && _gc >= 0 && _gc < v"); bytesPushStr(sb, intToStr(vc)); bytesPushStr(sb, ") {\n");
+            emitWgslStoreBuf(
+              sb, slot, bty,
+              "_gr * v" + intToStr(st) + " + _gc",
+              "t" + intToStr(tid) + "[u32(_i)]",
+              slotFlag(atomics, slot),
+              depth + 2
+            );
+            pushIndent(sb, depth + 1);
+            bytesPushStr(sb, "}\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "}\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "workgroupBarrier();\n")
+          },
+          STileMma(d, a, b2, c) -> {
+            let (m, k, _) = wgslTileInfo(tiles, a);
+            let (_, n2, _) = wgslTileInfo(tiles, b2);
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "for (var _i: i32 = i32(sdr_lid); _i < "); bytesPushStr(sb, intToStr(m * n2));
+            bytesPushStr(sb, "; _i += i32(dims.y)) {\n");
+            pushIndent(sb, depth + 1);
+            bytesPushStr(sb, "let _r: i32 = _i / "); bytesPushStr(sb, intToStr(n2));
+            bytesPushStr(sb, "; let _c: i32 = _i % "); bytesPushStr(sb, intToStr(n2)); bytesPushStr(sb, ";\n");
+            pushIndent(sb, depth + 1);
+            bytesPushStr(sb, "var _acc: f32 = t"); bytesPushStr(sb, intToStr(c)); bytesPushStr(sb, "[u32(_i)];\n");
+            pushIndent(sb, depth + 1);
+            bytesPushStr(sb, "for (var _kk: i32 = 0; _kk < "); bytesPushStr(sb, intToStr(k));
+            bytesPushStr(sb, "; _kk += 1) { _acc += t"); bytesPushStr(sb, intToStr(a));
+            bytesPushStr(sb, "[u32(_r * "); bytesPushStr(sb, intToStr(k));
+            bytesPushStr(sb, " + _kk)] * t"); bytesPushStr(sb, intToStr(b2));
+            bytesPushStr(sb, "[u32(_kk * "); bytesPushStr(sb, intToStr(n2));
+            bytesPushStr(sb, " + _c)]; }\n");
+            pushIndent(sb, depth + 1);
+            bytesPushStr(sb, "t"); bytesPushStr(sb, intToStr(d)); bytesPushStr(sb, "[u32(_i)] = _acc;\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "}\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "workgroupBarrier();\n")
+          },
+          STileBin(op, d, l, r) -> {
+            let (rows, cols, _) = wgslTileInfo(tiles, d);
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "for (var _i: i32 = i32(sdr_lid); _i < "); bytesPushStr(sb, intToStr(rows * cols));
+            bytesPushStr(sb, "; _i += i32(dims.y)) { t"); bytesPushStr(sb, intToStr(d));
+            bytesPushStr(sb, "[u32(_i)] = ");
+            bytesPushStr(sb, wgslTileBinExpr(op, "t" + intToStr(l) + "[u32(_i)]", "t" + intToStr(r) + "[u32(_i)]"));
+            bytesPushStr(sb, "; }\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "workgroupBarrier();\n")
+          },
+          STileBinScalar(op, d, l, s) -> {
+            let (rows, cols, _) = wgslTileInfo(tiles, d);
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "for (var _i: i32 = i32(sdr_lid); _i < "); bytesPushStr(sb, intToStr(rows * cols));
+            bytesPushStr(sb, "; _i += i32(dims.y)) { t"); bytesPushStr(sb, intToStr(d));
+            bytesPushStr(sb, "[u32(_i)] = ");
+            bytesPushStr(sb, wgslTileBinExpr(op, "t" + intToStr(l) + "[u32(_i)]", "v" + intToStr(s)));
+            bytesPushStr(sb, "; }\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "workgroupBarrier();\n")
+          },
+          STileUnary(op, d, s) -> {
+            let (rows, cols, _) = wgslTileInfo(tiles, d);
+            let src = "t" + intToStr(s) + "[u32(_i)]";
+            let expr = match op {
+              OpExp -> "exp(" + src + ")",
+              OpNeg -> "(-" + src + ")",
+              OpAbs -> "abs(" + src + ")",
+              OpSqrt -> "sqrt(" + src + ")",
+              OpTanh -> "tanh(" + src + ")",
+              _ -> src,
+            };
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "for (var _i: i32 = i32(sdr_lid); _i < "); bytesPushStr(sb, intToStr(rows * cols));
+            bytesPushStr(sb, "; _i += i32(dims.y)) { t"); bytesPushStr(sb, intToStr(d));
+            bytesPushStr(sb, "[u32(_i)] = "); bytesPushStr(sb, expr); bytesPushStr(sb, "; }\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "workgroupBarrier();\n")
+          },
+          STileRowReduce(isMax, d, s) -> {
+            let (rows, cols, _) = wgslTileInfo(tiles, s);
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "for (var _r: i32 = i32(sdr_lid); _r < "); bytesPushStr(sb, intToStr(rows));
+            bytesPushStr(sb, "; _r += i32(dims.y)) {\n");
+            pushIndent(sb, depth + 1);
+            if (isMax) {
+              bytesPushStr(sb, "var _acc: f32 = -3.4028234e38;\n");
+              pushIndent(sb, depth + 1);
+              bytesPushStr(sb, "for (var _c: i32 = 0; _c < "); bytesPushStr(sb, intToStr(cols));
+              bytesPushStr(sb, "; _c += 1) { _acc = max(_acc, t"); bytesPushStr(sb, intToStr(s));
+              bytesPushStr(sb, "[u32(_r * "); bytesPushStr(sb, intToStr(cols)); bytesPushStr(sb, " + _c)]); }\n")
+            } else {
+              bytesPushStr(sb, "var _acc: f32 = 0.0;\n");
+              pushIndent(sb, depth + 1);
+              bytesPushStr(sb, "for (var _c: i32 = 0; _c < "); bytesPushStr(sb, intToStr(cols));
+              bytesPushStr(sb, "; _c += 1) { _acc += t"); bytesPushStr(sb, intToStr(s));
+              bytesPushStr(sb, "[u32(_r * "); bytesPushStr(sb, intToStr(cols)); bytesPushStr(sb, " + _c)]); }\n")
+            };
+            pushIndent(sb, depth + 1);
+            bytesPushStr(sb, "t"); bytesPushStr(sb, intToStr(d)); bytesPushStr(sb, "[u32(_r)] = _acc;\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "}\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "workgroupBarrier();\n")
+          },
+          STileRowBin(op, d, l, r) -> {
+            let (rows, cols, _) = wgslTileInfo(tiles, d);
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "for (var _i: i32 = i32(sdr_lid); _i < "); bytesPushStr(sb, intToStr(rows * cols));
+            bytesPushStr(sb, "; _i += i32(dims.y)) { let _r: i32 = _i / "); bytesPushStr(sb, intToStr(cols));
+            bytesPushStr(sb, "; t"); bytesPushStr(sb, intToStr(d)); bytesPushStr(sb, "[u32(_i)] = ");
+            bytesPushStr(sb, wgslTileBinExpr(op, "t" + intToStr(l) + "[u32(_i)]", "t" + intToStr(r) + "[u32(_r)]"));
+            bytesPushStr(sb, "; }\n");
+            pushIndent(sb, depth);
+            bytesPushStr(sb, "workgroupBarrier();\n")
+          },
         },
-        STileRowBin(op, d, l, r) -> {
-          let (rows, cols, _) = wgslTileInfo(tiles, d);
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "for (var _i: i32 = i32(sdr_lid); _i < "); bytesPushStr(sb, intToStr(rows * cols));
-          bytesPushStr(sb, "; _i += i32(dims.y)) { let _r: i32 = _i / "); bytesPushStr(sb, intToStr(cols));
-          bytesPushStr(sb, "; t"); bytesPushStr(sb, intToStr(d)); bytesPushStr(sb, "[u32(_i)] = ");
-          bytesPushStr(sb, wgslTileBinExpr(op, "t" + intToStr(l) + "[u32(_i)]", "t" + intToStr(r) + "[u32(_r)]"));
-          bytesPushStr(sb, "; }\n");
-          pushIndent(sb, depth);
-          bytesPushStr(sb, "workgroupBarrier();\n")
-        },
-      },
-      None -> (),
-    };
-    i <- @i + 1
+        None -> (),
+      };
+      continue(i + 1)
+    } else ()
   }
 }
 
@@ -587,14 +588,15 @@ def emitCheckedWgsl(ir: KernelIR, entry: String, atomics: Vec Bool): String = {
   // Check if any buffer uses FP16 / BF16 packing helpers
   let hasF16 = cell false;
   let hasBF16 = cell false;
-  let bi = cell 0;
-  while (@bi < nb) {
-    match vecGet(ir.bufTys, @bi) {
-      Some(TyF16) -> hasF16 <- true,
-      Some(TyBF16) -> hasBF16 <- true,
-      _ -> (),
-    };
-    bi <- @bi + 1
+  for (bi = 0) {
+    if (bi < nb) {
+      match vecGet(ir.bufTys, bi) {
+        Some(TyF16) -> hasF16 <- true,
+        Some(TyBF16) -> hasBF16 <- true,
+        _ -> (),
+      };
+      continue(bi + 1)
+    } else ()
   };
 
   bytesPushStr(sb, "// Generated by Sidra kernel.codegen_wgsl (sig: ");
@@ -603,57 +605,60 @@ def emitCheckedWgsl(ir: KernelIR, entry: String, atomics: Vec Bool): String = {
   bytesPushStr(sb, "@group(0) @binding(0) var<uniform> dims: vec4<u32>;\n");
   bytesPushStr(sb, "@group(0) @binding(1) var<storage, read> sc: array<u32>;\n");
 
-  let si = cell 0;
-  while (@si < nb) {
-    let slot = @si;
-    let isAtom = slotFlag(atomics, slot);
-    let isWr = slotFlag(writtens, slot);
-    let ty = match vecGet(ir.bufTys, slot) { Some(t) -> t, None -> TyF32 };
-    let bindingIdx = slot + 2;
-    bytesPushStr(sb, "@group(0) @binding("); bytesPushStr(sb, intToStr(bindingIdx));
-    let access = if (isWr || isAtom) "read_write" else "read";
-    bytesPushStr(sb, ") var<storage, "); bytesPushStr(sb, access);
-    bytesPushStr(sb, "> b"); bytesPushStr(sb, intToStr(slot));
-    bytesPushStr(sb, ": array<");
-    match ty {
-      TyF32 -> bytesPushStr(sb, if (isAtom) "atomic<u32>" else "f32"),
-      TyI32 -> bytesPushStr(sb, if (isAtom) "atomic<i32>" else "i32"),
-      TyF16 -> bytesPushStr(sb, if (isWr) "atomic<u32>" else "u32"),
-      TyBF16 -> bytesPushStr(sb, if (isWr) "atomic<u32>" else "u32"),
-      TyBool -> bytesPushStr(sb, "u32"),
-    };
-    bytesPushStr(sb, ">;\n");
-    si <- slot + 1
+  for (si = 0) {
+    if (si < nb) {
+      let slot = si;
+      let isAtom = slotFlag(atomics, slot);
+      let isWr = slotFlag(writtens, slot);
+      let ty = match vecGet(ir.bufTys, slot) { Some(t) -> t, None -> TyF32 };
+      let bindingIdx = slot + 2;
+      bytesPushStr(sb, "@group(0) @binding("); bytesPushStr(sb, intToStr(bindingIdx));
+      let access = if (isWr || isAtom) "read_write" else "read";
+      bytesPushStr(sb, ") var<storage, "); bytesPushStr(sb, access);
+      bytesPushStr(sb, "> b"); bytesPushStr(sb, intToStr(slot));
+      bytesPushStr(sb, ": array<");
+      match ty {
+        TyF32 -> bytesPushStr(sb, if (isAtom) "atomic<u32>" else "f32"),
+        TyI32 -> bytesPushStr(sb, if (isAtom) "atomic<i32>" else "i32"),
+        TyF16 -> bytesPushStr(sb, if (isWr) "atomic<u32>" else "u32"),
+        TyBF16 -> bytesPushStr(sb, if (isWr) "atomic<u32>" else "u32"),
+        TyBool -> bytesPushStr(sb, "u32"),
+      };
+      bytesPushStr(sb, ">;\n");
+      continue(slot + 1)
+    } else ()
   };
 
   // Workgroup shared memory declarations
   let ns = vecLen(ir.sharedDecls);
-  let shIdx = cell 0;
-  while (@shIdx < ns) {
-    match vecGet(ir.sharedDecls, @shIdx) {
-      Some(sd) -> {
-        bytesPushStr(sb, "var<workgroup> sh"); bytesPushStr(sb, intToStr(sd.sharedId));
-        bytesPushStr(sb, ": array<"); bytesPushStr(sb, wgslTy(sd.ty));
-        bytesPushStr(sb, ", "); bytesPushStr(sb, intToStr(sd.len)); bytesPushStr(sb, ">;\n")
-      },
-      None -> (),
-    };
-    shIdx <- @shIdx + 1
+  for (shIdx = 0) {
+    if (shIdx < ns) {
+      match vecGet(ir.sharedDecls, shIdx) {
+        Some(sd) -> {
+          bytesPushStr(sb, "var<workgroup> sh"); bytesPushStr(sb, intToStr(sd.sharedId));
+          bytesPushStr(sb, ": array<"); bytesPushStr(sb, wgslTy(sd.ty));
+          bytesPushStr(sb, ", "); bytesPushStr(sb, intToStr(sd.len)); bytesPushStr(sb, ">;\n")
+        },
+        None -> (),
+      };
+      continue(shIdx + 1)
+    } else ()
   };
 
   // Tile workgroup declarations
   let nt = vecLen(ir.tileDecls);
-  let ti = cell 0;
-  while (@ti < nt) {
-    match vecGet(ir.tileDecls, @ti) {
-      Some(td) -> {
-        bytesPushStr(sb, "var<workgroup> t"); bytesPushStr(sb, intToStr(td.tileId));
-        bytesPushStr(sb, ": array<f32, "); bytesPushStr(sb, intToStr(td.rows * td.cols));
-        bytesPushStr(sb, ">;\n")
-      },
-      None -> (),
-    };
-    ti <- @ti + 1
+  for (ti = 0) {
+    if (ti < nt) {
+      match vecGet(ir.tileDecls, ti) {
+        Some(td) -> {
+          bytesPushStr(sb, "var<workgroup> t"); bytesPushStr(sb, intToStr(td.tileId));
+          bytesPushStr(sb, ": array<f32, "); bytesPushStr(sb, intToStr(td.rows * td.cols));
+          bytesPushStr(sb, ">;\n")
+        },
+        None -> (),
+      };
+      continue(ti + 1)
+    } else ()
   };
 
   let wgSize = match ir.launchMode {

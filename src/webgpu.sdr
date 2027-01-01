@@ -158,13 +158,14 @@ def packWgCompiled(
   byGroups: Bool
 ): WgCompiledKernel = {
   let ids: Vec Int32 = vecNew();
-  let i = cell 0;
-  while (@i < vecLen(handles)) {
-    match vecGet(handles, @i) {
-      Some(hid) -> vecPush(ids, intToI32(hid)),
-      None -> (),
-    };
-    i <- @i + 1
+  for (i = 0) {
+    if (i < vecLen(handles)) {
+      match vecGet(handles, i) {
+        Some(hid) -> vecPush(ids, intToI32(hid)),
+        None -> (),
+      };
+      continue(i + 1)
+    } else ()
   };
   WgCompiledKernel {
     name: name,
@@ -228,21 +229,23 @@ pub def tryCompileWgslWithGrad(
       let fwdK = packWgCompiled(name, "k_main", fwdIr, b.capturedHandles, b.scalarBits, count, 1, 64, false);
       let (bwdIr, bwdSc) = buildBackwardIR(b, fwdIr);
       let allHandles: Vec Int = vecNew();
-      let i = cell 0;
-      while (@i < vecLen(b.capturedHandles)) {
-        match vecGet(b.capturedHandles, @i) {
-          Some(hid) -> vecPush(allHandles, hid),
-          None -> (),
-        };
-        i <- @i + 1
+      for (i = 0) {
+        if (i < vecLen(b.capturedHandles)) {
+          match vecGet(b.capturedHandles, i) {
+            Some(hid) -> vecPush(allHandles, hid),
+            None -> (),
+          };
+          continue(i + 1)
+        } else ()
       };
-      let j = cell 0;
-      while (@j < vecLen(gradBufs)) {
-        match vecGet(gradBufs, @j) {
-          Some(gb) -> vecPush(allHandles, i32ToInt(gb.id)),
-          None -> (),
-        };
-        j <- @j + 1
+      for (j = 0) {
+        if (j < vecLen(gradBufs)) {
+          match vecGet(gradBufs, j) {
+            Some(gb) -> vecPush(allHandles, i32ToInt(gb.id)),
+            None -> (),
+          };
+          continue(j + 1)
+        } else ()
       };
       let bwdK = packWgCompiled(name + "_bwd", "k_main", bwdIr, allHandles, bwdSc, count, 1, 64, false);
       Ok((fwdK, bwdK))
@@ -254,13 +257,14 @@ pub def tryCompileWgslWithGrad(
 pub def wgBoundBufIds(k: WgCompiledKernel): MutArray Int32 = {
   let n = vecLen(k.bufIds);
   let arr: MutArray Int32 = arrayNewZeroed(if (n > 0) n else 1);
-  let i = cell 0;
-  while (@i < n) {
-    match vecGet(k.bufIds, @i) {
-      Some(id) -> arraySet(arr, @i, id),
-      None -> (),
-    };
-    i <- @i + 1
+  for (i = 0) {
+    if (i < n) {
+      match vecGet(k.bufIds, i) {
+        Some(id) -> arraySet(arr, i, id),
+        None -> (),
+      };
+      continue(i + 1)
+    } else ()
   };
   arr
 }
@@ -269,13 +273,14 @@ pub def wgBoundBufIds(k: WgCompiledKernel): MutArray Int32 = {
 pub def wgUniformBits(k: WgCompiledKernel): MutArray Int32 = {
   let n = vecLen(k.scalarBits);
   let arr: MutArray Int32 = arrayNewZeroed(if (n > 0) n else 1);
-  let i = cell 0;
-  while (@i < n) {
-    match vecGet(k.scalarBits, @i) {
-      Some(bits) -> arraySet(arr, @i, intToI32(bits)),
-      None -> (),
-    };
-    i <- @i + 1
+  for (i = 0) {
+    if (i < n) {
+      match vecGet(k.scalarBits, i) {
+        Some(bits) -> arraySet(arr, i, intToI32(bits)),
+        None -> (),
+      };
+      continue(i + 1)
+    } else ()
   };
   arr
 }

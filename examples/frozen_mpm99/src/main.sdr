@@ -87,44 +87,45 @@ def main(): Void = {
   let colSnow = (-16777216) | (255 << 16) | (248 << 8) | 238; // RGB(238, 248, 255)
 
   let rng = cellNew(42);
-  let i = cellNew(0);
-  while (cellGet(i) < nParticles) {
-    let pid = cellGet(i);
-    let group = pid / groupSize; // 0=Water, 1=Jelly, 2=Snowball
-    let rx = nextRand(rng);
-    let ry = nextRand(rng);
-    if (group == 0) {
-      // Water block on bottom-left
-      sfSet1(particles, pid, 0, 0.12 + rx * 0.34);
-      sfSet1(particles, pid, 1, 0.08 + ry * 0.22);
-      sfSet1(particles, pid, 2, 0.2);
-      sfSet1(particles, pid, 3, 0.0);
-      fieldSet1I(materials, pid, 0);
-      fieldSet1I(colors, pid, colWater)
-    } else if (group == 1) {
-      // Elastic jelly block on right
-      sfSet1(particles, pid, 0, 0.56 + rx * 0.22);
-      sfSet1(particles, pid, 1, 0.34 + ry * 0.22);
-      sfSet1(particles, pid, 2, -0.5);
-      sfSet1(particles, pid, 3, -0.4);
-      fieldSet1I(materials, pid, 1);
-      fieldSet1I(colors, pid, colJelly)
-    } else {
-      // Frozen snowball dropping & smashing into jelly + water!
-      let r = 0.13 * sqrt(rx);
-      let ang = 6.28318530718 * ry;
-      sfSet1(particles, pid, 0, 0.42 + r * cos(ang));
-      sfSet1(particles, pid, 1, 0.76 + r * sin(ang));
-      sfSet1(particles, pid, 2, 0.45);
-      sfSet1(particles, pid, 3, -2.4);
-      fieldSet1I(materials, pid, 2);
-      fieldSet1I(colors, pid, colSnow)
-    };
-    // Identity F and Jp = 1.0
-    sfSet1(particles, pid, 8, 1.0);
-    sfSet1(particles, pid, 11, 1.0);
-    sfSet1(particles, pid, 12, 1.0);
-    cellSet(i, pid + 1)
+  for (i = 0) {
+    if (i < nParticles) {
+      let pid = i;
+      let group = pid / groupSize; // 0=Water, 1=Jelly, 2=Snowball
+      let rx = nextRand(rng);
+      let ry = nextRand(rng);
+      if (group == 0) {
+        // Water block on bottom-left
+        sfSet1(particles, pid, 0, 0.12 + rx * 0.34);
+        sfSet1(particles, pid, 1, 0.08 + ry * 0.22);
+        sfSet1(particles, pid, 2, 0.2);
+        sfSet1(particles, pid, 3, 0.0);
+        fieldSet1I(materials, pid, 0);
+        fieldSet1I(colors, pid, colWater)
+      } else if (group == 1) {
+        // Elastic jelly block on right
+        sfSet1(particles, pid, 0, 0.56 + rx * 0.22);
+        sfSet1(particles, pid, 1, 0.34 + ry * 0.22);
+        sfSet1(particles, pid, 2, -0.5);
+        sfSet1(particles, pid, 3, -0.4);
+        fieldSet1I(materials, pid, 1);
+        fieldSet1I(colors, pid, colJelly)
+      } else {
+        // Frozen snowball dropping & smashing into jelly + water!
+        let r = 0.13 * sqrt(rx);
+        let ang = 6.28318530718 * ry;
+        sfSet1(particles, pid, 0, 0.42 + r * cos(ang));
+        sfSet1(particles, pid, 1, 0.76 + r * sin(ang));
+        sfSet1(particles, pid, 2, 0.45);
+        sfSet1(particles, pid, 3, -2.4);
+        fieldSet1I(materials, pid, 2);
+        fieldSet1I(colors, pid, colSnow)
+      };
+      // Identity F and Jp = 1.0
+      sfSet1(particles, pid, 8, 1.0);
+      sfSet1(particles, pid, 11, 1.0);
+      sfSet1(particles, pid, 12, 1.0);
+      continue(pid + 1)
+    } else ()
   };
 
   // Compile all 6 Metal GPU kernels ONCE!
@@ -321,21 +322,23 @@ def main(): Void = {
 
   let nFrames = 120;
   let substeps = 55;
-  let f = cellNew(0);
-  while (cellGet(f) < nFrames) {
-    let s = cellNew(0);
-    while (cellGet(s) < substeps) {
-      dispatch(kClearGrid);
-      dispatch(kP2g);
-      dispatch(kGridOp);
-      dispatch(kG2p);
-      cellSet(s, cellGet(s) + 1)
-    };
-    dispatch(kClearBg);
-    dispatch(kDrawParticles);
-    sync(dev);
-    let _ = canvasSavePpm(canvas, outDir + "/frame_" + pad4(cellGet(f)) + ".ppm");
-    cellSet(f, cellGet(f) + 1)
+  for (f = 0) {
+    if (f < nFrames) {
+      for (s = 0) {
+        if (s < substeps) {
+          dispatch(kClearGrid);
+          dispatch(kP2g);
+          dispatch(kGridOp);
+          dispatch(kG2p);
+          continue(s + 1)
+        } else ()
+      };
+      dispatch(kClearBg);
+      dispatch(kDrawParticles);
+      sync(dev);
+      let _ = canvasSavePpm(canvas, outDir + "/frame_" + pad4(f) + ".ppm");
+      continue(f + 1)
+    } else ()
   };
   printLn("Rendered " + intToStr(nFrames) + " Frozen MPM99 frames to " + outDir)
 }

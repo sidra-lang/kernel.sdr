@@ -59,16 +59,17 @@ pub def clearGpuKernelCaches(): Void = {
   cellSet(gMslPipelines, mapNew());
   cellSet(gMslCacheEntries, 0);
 
-  let ci = cellNew(0);
-  while (cellGet(ci) < vecLen(gCudaOwnedMods)) {
-    match vecGet(gCudaOwnedMods, cellGet(ci)) {
-      Some((devId, modH)) -> {
-        cudaSyncDev(devId);
-        cudaUnloadModule(devId, modH)
-      },
-      None -> (),
-    };
-    cellSet(ci, cellGet(ci) + 1)
+  for (ci = 0) {
+    if (ci < vecLen(gCudaOwnedMods)) {
+      match vecGet(gCudaOwnedMods, ci) {
+        Some((devId, modH)) -> {
+          cudaSyncDev(devId);
+          cudaUnloadModule(devId, modH)
+        },
+        None -> (),
+      };
+      continue(ci + 1)
+    } else ()
   };
   vecClear(gCudaOwnedMods);
   cellSet(gCudaKernels, mapNew());
@@ -157,52 +158,55 @@ def packCompiled(
   let cudaBufs: Vec Int64 = vecNew();
   let writtenBufs: Vec Bool = vecNew();
   let n = vecLen(bufs);
-  let i = cellNew(0);
-  while (cellGet(i) < n) {
-    let idx = cellGet(i);
-    let isW = match vecGet(writtenSlots, idx) {
-      Some(w) -> w,
-      None -> true,
-    };
-    vecPush(writtenBufs, isW);
-    match vecGet(bufs, idx) {
-      Some(rb) -> {
-        if (rb.dev != dev) failDeviceMismatch(idx) else ();
-        match dev {
-          Metal(_) -> vecPush(gpuBufs, rb.gpuOwner),
-          Cuda(_) -> vecPush(cudaBufs, rb.cudaDevPtr),
-          Cpu -> match cellGet(rb.cpuPtr) {
-            Some(fp) -> vecPush(cpuBufs, fp),
-            None -> failDeviceMismatch(idx),
-          },
-        }
-      },
-      None -> (),
-    };
-    cellSet(i, idx + 1)
+  for (i = 0) {
+    if (i < n) {
+      let idx = i;
+      let isW = match vecGet(writtenSlots, idx) {
+        Some(w) -> w,
+        None -> true,
+      };
+      vecPush(writtenBufs, isW);
+      match vecGet(bufs, idx) {
+        Some(rb) -> {
+          if (rb.dev != dev) failDeviceMismatch(idx) else ();
+          match dev {
+            Metal(_) -> vecPush(gpuBufs, rb.gpuOwner),
+            Cuda(_) -> vecPush(cudaBufs, rb.cudaDevPtr),
+            Cpu -> match cellGet(rb.cpuPtr) {
+              Some(fp) -> vecPush(cpuBufs, fp),
+              None -> failDeviceMismatch(idx),
+            },
+          }
+        },
+        None -> (),
+      };
+      continue(idx + 1)
+    } else ()
   };
   // Propagate write dirtying across CUDA buffers aliasing the same device pointer.
   match dev {
     Cuda(_) -> {
-      let a = cellNew(0);
-      while (cellGet(a) < n) {
-        let ia = cellGet(a);
-        let wa = match vecGet(writtenBufs, ia) { Some(w) -> w, None -> true };
-        if (wa) {
-          let pa = match vecGet(cudaBufs, ia) { Some(p) -> p, None -> intToI64(0) };
-          if (pa != intToI64(0)) {
-            let b = cellNew(0);
-            while (cellGet(b) < n) {
-              let ib = cellGet(b);
-              if (ib != ia) {
-                let pb = match vecGet(cudaBufs, ib) { Some(p) -> p, None -> intToI64(0) };
-                if (pb == pa) vecSet(writtenBufs, ib, true) else ()
-              } else ();
-              cellSet(b, ib + 1)
-            }
-          } else ()
-        } else ();
-        cellSet(a, ia + 1)
+      for (a = 0) {
+        if (a < n) {
+          let ia = a;
+          let wa = match vecGet(writtenBufs, ia) { Some(w) -> w, None -> true };
+          if (wa) {
+            let pa = match vecGet(cudaBufs, ia) { Some(p) -> p, None -> intToI64(0) };
+            if (pa != intToI64(0)) {
+              for (b = 0) {
+                if (b < n) {
+                  let ib = b;
+                  if (ib != ia) {
+                    let pb = match vecGet(cudaBufs, ib) { Some(p) -> p, None -> intToI64(0) };
+                    if (pb == pa) vecSet(writtenBufs, ib, true) else ()
+                  } else ();
+                  continue(ib + 1)
+                } else ()
+              }
+            } else ()
+          } else ();
+          continue(ia + 1)
+        } else ()
       }
     },
     _ -> (),
@@ -279,21 +283,23 @@ pub def tryCompileWithGrad(
       let (bwdIr, bwdSc) = buildBackwardIR(b, fwdIr);
       let (bwdHandle, bwdOwner, bwdCu) = compileHandlesForDevice(dev, bwdIr);
       let allBwdBufs: Vec RawBuf = vecNew();
-      let i = cellNew(0);
-      while (cellGet(i) < vecLen(capturedBufs)) {
-        match vecGet(capturedBufs, cellGet(i)) {
-          Some(rb) -> vecPush(allBwdBufs, rb),
-          None -> (),
-        };
-        cellSet(i, cellGet(i) + 1)
+      for (i = 0) {
+        if (i < vecLen(capturedBufs)) {
+          match vecGet(capturedBufs, i) {
+            Some(rb) -> vecPush(allBwdBufs, rb),
+            None -> (),
+          };
+          continue(i + 1)
+        } else ()
       };
-      let j = cellNew(0);
-      while (cellGet(j) < vecLen(gradBufs)) {
-        match vecGet(gradBufs, cellGet(j)) {
-          Some(rb) -> vecPush(allBwdBufs, rb),
-          None -> (),
-        };
-        cellSet(j, cellGet(j) + 1)
+      for (j = 0) {
+        if (j < vecLen(gradBufs)) {
+          match vecGet(gradBufs, j) {
+            Some(rb) -> vecPush(allBwdBufs, rb),
+            None -> (),
+          };
+          continue(j + 1)
+        } else ()
       };
       let bwdWritten = irWrittenBufSlots(bwdIr);
       let bwdK = packCompiled(dev, bwdHandle, bwdOwner, bwdCu, allBwdBufs, bwdWritten, bwdSc, count, 1, 256, false);
@@ -330,19 +336,19 @@ pub def dispatch(k: CompiledKernel): Void = match k.dev {
     None -> (),
   },
   Cuda(id) -> {
-    let i = cellNew(0);
     let n = vecLen(k.rawBufs);
-    while (cellGet(i) < n) {
-      let idx = cellGet(i);
-      let isW = match vecGet(k.writtenBufs, idx) {
-        Some(w) -> w,
-        None -> true,
-      };
-      match vecGet(k.rawBufs, idx) {
-        Some(rb) -> rawBufSyncToDeviceMode(rb, isW),
-        None -> (),
-      };
-      cellSet(i, idx + 1)
+    for (i = 0) {
+      if (i < n) {
+        let isW = match vecGet(k.writtenBufs, i) {
+          Some(w) -> w,
+          None -> true,
+        };
+        match vecGet(k.rawBufs, i) {
+          Some(rb) -> rawBufSyncToDeviceMode(rb, isW),
+          None -> (),
+        };
+        continue(i + 1)
+      } else ()
     };
     cudaDispatchDev(id, k.cudaFn, k.cudaBufs, k.scalarBits, k.gridX, k.gridY, k.blockSize, k.byGroups)
   },

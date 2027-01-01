@@ -16,20 +16,19 @@ pub def blockExclusiveScanI(value: ExprI): ExprI = {
   let scratch = sharedMemI(width);
   let lane = localId();
   let zero = i32(0);
-  let sum = cell value;
-  let stride = cell 1;
   // Unroll Hillis-Steele while tracing. The second barrier protects readers
   // from the next round's writes, including on the CPU phase scheduler.
-  while (@stride < width) {
-    sharedWriteI(scratch, lane, @sum);
-    workgroupBarrier();
-    let step = i32(@stride);
-    let left = sharedReadI(scratch, kMaxI(zero, lane - step));
-    workgroupBarrier();
-    sum <- @sum + selectI(geI(lane, step), left, zero);
-    stride <- @stride * 2
+  let totalSum = for (sum = value, stride = 1) {
+    if (stride < width) {
+      sharedWriteI(scratch, lane, sum);
+      workgroupBarrier();
+      let step = i32(stride);
+      let left = sharedReadI(scratch, kMaxI(zero, lane - step));
+      workgroupBarrier();
+      continue(sum + selectI(geI(lane, step), left, zero), stride * 2)
+    } else sum
   };
-  @sum - value
+  totalSum - value
 }
 
 // Negative IEEE values sort in reverse magnitude order. Flip their magnitude

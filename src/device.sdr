@@ -74,14 +74,12 @@ pub verified def f16BitsToFloat(h: Int): Float = {
   if (exp == 0) {
     if (mant == 0) bitsToF32(sign)
     else {
-      let m = cellNew(mant);
-      let ne = cellNew(113);
-      while ((cellGet(m) & 0x400) == 0) {
-        cellSet(m, cellGet(m) << 1);
-        cellSet(ne, cellGet(ne) - 1)
+      let (normM0, finalNe) = for (m = mant, ne = 113) {
+        if ((m & 0x400) == 0) continue(m << 1, ne - 1)
+        else (m, ne)
       };
-      let normM = cellGet(m) & 0x3FF;
-      bitsToF32(sign | (cellGet(ne) << 23) | (normM << 13))
+      let normM = normM0 & 0x3FF;
+      bitsToF32(sign | (finalNe << 23) | (normM << 13))
     }
   } else if (exp == 31) bitsToF32(sign | 0x7F800000 | (mant << 13))
   else bitsToF32(sign | ((exp + 112) << 23) | (mant << 13))
@@ -292,10 +290,11 @@ pub def rawBufZero(buf: RawBuf): Void = {
   if (hadMirror) {
     let totalBytes = buf.len * buf.elemBytes;
     withForeignPtr(hostFp, (sp) -> {
-      let i = cellNew(0);
-      while (cellGet(i) < totalBytes) {
-        sys.ffi.setByte(sp, cellGet(i), 0);
-        cellSet(i, cellGet(i) + 1)
+      for (i = 0) {
+        if (i < totalBytes) {
+          sys.ffi.setByte(sp, i, 0);
+          continue(i + 1)
+        } else ()
       }
     })
   } else ();

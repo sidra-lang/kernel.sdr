@@ -113,24 +113,25 @@ def reclaimCompletedBatches(ctx: MetalCtx): Void = {
     let selStatus = c_sel("status");
     let selRelease = c_sel("release");
     let remaining: Vec (Ptr, Vec ForeignPtr) = vecNew();
-    let i = cellNew(0);
-    let reclaimed = cellNew(false);
-    while (cellGet(i) < n) {
-      match vecGet(batches, cellGet(i)) {
-        Some((cb, owners)) -> {
-          // MTLCommandBufferStatusCompleted == 4, MTLCommandBufferStatusError == 5
-          if (msg0_i64(cb, selStatus) >= intToI64(4)) {
-            msg0_v(cb, selRelease);
-            cellSet(reclaimed, true)
-          } else {
-            vecPush(remaining, (cb, owners))
-          }
-        },
-        None -> (),
-      };
-      cellSet(i, cellGet(i) + 1)
+    let anyReclaimed = for (reclaimed = false, i = 0) {
+      if (i < n) {
+        let nextRec = match vecGet(batches, i) {
+          Some((cb, owners)) -> {
+            // MTLCommandBufferStatusCompleted == 4, MTLCommandBufferStatusError == 5
+            if (msg0_i64(cb, selStatus) >= intToI64(4)) {
+              msg0_v(cb, selRelease);
+              true
+            } else {
+              vecPush(remaining, (cb, owners));
+              reclaimed
+            }
+          },
+          None -> reclaimed,
+        };
+        continue(nextRec, i + 1)
+      } else reclaimed
     };
-    if (cellGet(reclaimed)) cellSet(ctx.inFlightBatches, remaining) else ()
+    if (anyReclaimed) cellSet(ctx.inFlightBatches, remaining) else ()
   }
 }
 
@@ -181,13 +182,14 @@ pub def metalSync(): Void = match getMetalCtx() {
         None -> (),
       };
       let selRelease = c_sel("release");
-      let i = cellNew(0);
-      while (cellGet(i) < n) {
-        match vecGet(batches, cellGet(i)) {
-          Some((cb, _)) -> msg0_v(cb, selRelease),
-          None -> (),
-        };
-        cellSet(i, cellGet(i) + 1)
+      for (i = 0) {
+        if (i < n) {
+          match vecGet(batches, i) {
+            Some((cb, _)) -> msg0_v(cb, selRelease),
+            None -> (),
+          };
+          continue(i + 1)
+        } else ()
       };
       cellSet(ctx.inFlightBatches, vecNew());
       c_pool_pop(pool)
@@ -327,14 +329,15 @@ pub def metalDispatch(
     let selBytes = c_sel("setBytes:length:atIndex:");
 
     let nBufs = vecLen(gpuBufs);
-    let bi = cellNew(0);
-    while (cellGet(bi) < nBufs) {
-      let idx = cellGet(bi);
-      match vecGet(gpuBufs, idx) {
-        Some(gOpt) -> msg3_v_pi64i64(enc, selBuf, unwrapGpuBuf(ctx, gOpt), intToI64(0), intToI64(idx)),
-        None -> (),
-      };
-      cellSet(bi, idx + 1)
+    for (bi = 0) {
+      if (bi < nBufs) {
+        let idx = bi;
+        match vecGet(gpuBufs, idx) {
+          Some(gOpt) -> msg3_v_pi64i64(enc, selBuf, unwrapGpuBuf(ctx, gOpt), intToI64(0), intToI64(idx)),
+          None -> (),
+        };
+        continue(idx + 1)
+      } else ()
     };
 
     let nSc = vecLen(scalarBits);
@@ -342,14 +345,15 @@ pub def metalDispatch(
     sys.ffi.withStack(scBytes, (scSp) -> {
       if (nSc == 0) sys.ffi.writeI32Le(scSp, 0, 0)
       else {
-        let si = cellNew(0);
-        while (cellGet(si) < nSc) {
-          let idx = cellGet(si);
-          match vecGet(scalarBits, idx) {
-            Some(bits) -> sys.ffi.writeI32Le(scSp, idx * 4, bits),
-            None -> (),
-          };
-          cellSet(si, idx + 1)
+        for (si = 0) {
+          if (si < nSc) {
+            let idx = si;
+            match vecGet(scalarBits, idx) {
+              Some(bits) -> sys.ffi.writeI32Le(scSp, idx * 4, bits),
+              None -> (),
+            };
+            continue(idx + 1)
+          } else ()
         }
       };
       msg3_v_spi64i64(enc, selBytes, scSp, intToI64(scBytes), intToI64(nBufs))

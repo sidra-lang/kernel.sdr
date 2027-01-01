@@ -121,12 +121,13 @@ def testZeroRecompileAndLosslessInt(dev: Device, tag: String): Void = {
   let x1 = field1DF(dev, n1);
   let y1 = field1DF(dev, n1);
   let o1 = field1DF(dev, n1);
-  let i = cellNew(0);
-  while (cellGet(i) < n1) {
-    let idx = cellGet(i);
-    fieldSet1F(x1, idx, intToFloat(idx) * 0.1);
-    fieldSet1F(y1, idx, 1.0);
-    cellSet(i, idx + 1)
+  for (i = 0) {
+    if (i < n1) {
+      let idx = i;
+      fieldSet1F(x1, idx, intToFloat(idx) * 0.1);
+      fieldSet1F(y1, idx, 1.0);
+      continue(idx + 1)
+    } else ()
   };
   runSaxpyClamp(dev, x1, y1, o1, n1, 2.0, 0.5);
   sync(dev);
@@ -138,12 +139,13 @@ def testZeroRecompileAndLosslessInt(dev: Device, tag: String): Void = {
   let x2 = field1DF(dev, n2);
   let y2 = field1DF(dev, n2);
   let o2 = field1DF(dev, n2);
-  let j = cellNew(0);
-  while (cellGet(j) < n2) {
-    let idx = cellGet(j);
-    fieldSet1F(x2, idx, intToFloat(idx) * 0.05);
-    fieldSet1F(y2, idx, -2.0);
-    cellSet(j, idx + 1)
+  for (j = 0) {
+    if (j < n2) {
+      let idx = j;
+      fieldSet1F(x2, idx, intToFloat(idx) * 0.05);
+      fieldSet1F(y2, idx, -2.0);
+      continue(idx + 1)
+    } else ()
   };
   runSaxpyClamp(dev, x2, y2, o2, n2, 3.0, 1.5);
   sync(dev);
@@ -187,12 +189,13 @@ def testAtomicScatter(dev: Device, tag: String): Void = {
   sync(dev);
 
   let ok = cellNew(true);
-  let k = cellNew(0);
-  while (cellGet(k) < nBuckets) {
-    let bk = cellGet(k);
-    let expected = 256.0 * intToFloat(bk + 1) * 0.25;
-    if (!approxEq(fieldGet1F(buckets, bk), expected, 1.0e-2)) cellSet(ok, false) else ();
-    cellSet(k, bk + 1)
+  for (k = 0) {
+    if (k < nBuckets) {
+      let bk = k;
+      let expected = 256.0 * intToFloat(bk + 1) * 0.25;
+      if (!approxEq(fieldGet1F(buckets, bk), expected, 1.0e-2)) cellSet(ok, false) else ();
+      continue(bk + 1)
+    } else ()
   };
   check(tag + " float32 atomicAdd scatter-reduce (4096 -> 16 buckets)", cellGet(ok))
 }
@@ -205,14 +208,15 @@ def runParticleLayoutTest(dev: Device, layout: LayoutKind): Float = {
   let n = 64;
   let dt = 0.02;
   let pf: StructField SimpleParticle = structField1D(dev, layout, n, 4);
-  let i = cellNew(0);
-  while (cellGet(i) < n) {
-    let idx = cellGet(i);
-    sfSet1(pf, idx, 0, intToFloat(idx) * 0.01);
-    sfSet1(pf, idx, 1, 0.5 + intToFloat(idx) * 0.005);
-    sfSet1(pf, idx, 2, 0.2);
-    sfSet1(pf, idx, 3, 0.0);
-    cellSet(i, idx + 1)
+  for (i = 0) {
+    if (i < n) {
+      let idx = i;
+      sfSet1(pf, idx, 0, intToFloat(idx) * 0.01);
+      sfSet1(pf, idx, 1, 0.5 + intToFloat(idx) * 0.005);
+      sfSet1(pf, idx, 2, 0.2);
+      sfSet1(pf, idx, 3, 0.0);
+      continue(idx + 1)
+    } else ()
   };
 
   // Compile ONCE, dispatch 20 times in hot loop!
@@ -233,18 +237,20 @@ def runParticleLayoutTest(dev: Device, layout: LayoutKind): Float = {
     })
   });
 
-  let s = cellNew(0);
-  while (cellGet(s) < 20) {
-    dispatch(kStep);
-    cellSet(s, cellGet(s) + 1)
+  for (s = 0) {
+    if (s < 20) {
+      dispatch(kStep);
+      continue(s + 1)
+    } else ()
   };
   sync(dev);
 
   let sumY = cellNew(0.0);
-  let j = cellNew(0);
-  while (cellGet(j) < n) {
-    cellSet(sumY, cellGet(sumY) + sfGet1(pf, cellGet(j), 1));
-    cellSet(j, cellGet(j) + 1)
+  for (j = 0) {
+    if (j < n) {
+      cellSet(sumY, cellGet(sumY) + sfGet1(pf, j, 1));
+      continue(j + 1)
+    } else ()
   };
   cellGet(sumY)
 }
@@ -266,11 +272,12 @@ def testTiledReduction(dev: Device, tag: String): Void = {
   let n = nBlocks * blockSize;
   let inp = field1DF(dev, n);
   let outSum = field1DF(dev, nBlocks);
-  let i = cellNew(0);
-  while (cellGet(i) < n) {
-    let idx = cellGet(i);
-    fieldSet1F(inp, idx, intToFloat((idx % 17) + 1) * 0.5);
-    cellSet(i, idx + 1)
+  for (i = 0) {
+    if (i < n) {
+      let idx = i;
+      fieldSet1F(inp, idx, intToFloat((idx % 17) + 1) * 0.5);
+      continue(idx + 1)
+    } else ()
   };
 
   launchTiled(dev, "tiled_block_sum", nBlocks, blockSize, () -> {
@@ -300,18 +307,20 @@ def testTiledReduction(dev: Device, tag: String): Void = {
   sync(dev);
 
   let ok = cellNew(true);
-  let bk = cellNew(0);
-  while (cellGet(bk) < nBlocks) {
-    let bIdx = cellGet(bk);
-    let expected = cellNew(0.0);
-    let t = cellNew(0);
-    while (cellGet(t) < blockSize) {
-      let gIdx = bIdx * blockSize + cellGet(t);
-      cellSet(expected, cellGet(expected) + intToFloat((gIdx % 17) + 1) * 0.5);
-      cellSet(t, cellGet(t) + 1)
-    };
-    if (!approxEq(fieldGet1F(outSum, bIdx), cellGet(expected), 1.0e-3)) cellSet(ok, false) else ();
-    cellSet(bk, bIdx + 1)
+  for (bk = 0) {
+    if (bk < nBlocks) {
+      let bIdx = bk;
+      let expected = cellNew(0.0);
+      for (t = 0) {
+        if (t < blockSize) {
+          let gIdx = bIdx * blockSize + t;
+          cellSet(expected, cellGet(expected) + intToFloat((gIdx % 17) + 1) * 0.5);
+          continue(t + 1)
+        } else ()
+      };
+      if (!approxEq(fieldGet1F(outSum, bIdx), cellGet(expected), 1.0e-3)) cellSet(ok, false) else ();
+      continue(bIdx + 1)
+    } else ()
   };
   check(tag + " sharedMem + barrier() tiled tree reduction (8x64)", cellGet(ok))
 }
@@ -337,22 +346,24 @@ def runMpm88(dev: Device, layout: LayoutKind, nSteps: Int): (Float, Float, Bool,
   let particles: StructField MpmParticle = structField1D(dev, layout, nParticles, 12);
   let grid: StructField GridCell = structField2D(dev, layout, nGrid, nGrid, 3);
 
-  let pyi = cellNew(0);
-  while (cellGet(pyi) < side) {
-    let pxi = cellNew(0);
-    while (cellGet(pxi) < side) {
-      let pid = cellGet(pyi) * side + cellGet(pxi);
-      sfSet1(particles, pid, 0, 0.35 + intToFloat(cellGet(pxi)) * (0.30 / intToFloat(side)));
-      sfSet1(particles, pid, 1, 0.45 + intToFloat(cellGet(pyi)) * (0.30 / intToFloat(side)));
-      sfSet1(particles, pid, 2, 0.0);
-      sfSet1(particles, pid, 3, -0.5);
-      sfSet1(particles, pid, 8, 1.0);
-      sfSet1(particles, pid, 9, 0.0);
-      sfSet1(particles, pid, 10, 0.0);
-      sfSet1(particles, pid, 11, 1.0);
-      cellSet(pxi, cellGet(pxi) + 1)
-    };
-    cellSet(pyi, cellGet(pyi) + 1)
+  for (pyi = 0) {
+    if (pyi < side) {
+      for (pxi = 0) {
+        if (pxi < side) {
+          let pid = pyi * side + pxi;
+          sfSet1(particles, pid, 0, 0.35 + intToFloat(pxi) * (0.30 / intToFloat(side)));
+          sfSet1(particles, pid, 1, 0.45 + intToFloat(pyi) * (0.30 / intToFloat(side)));
+          sfSet1(particles, pid, 2, 0.0);
+          sfSet1(particles, pid, 3, -0.5);
+          sfSet1(particles, pid, 8, 1.0);
+          sfSet1(particles, pid, 9, 0.0);
+          sfSet1(particles, pid, 10, 0.0);
+          sfSet1(particles, pid, 11, 1.0);
+          continue(pxi + 1)
+        } else ()
+      };
+      continue(pyi + 1)
+    } else ()
   };
 
   let tracesBefore = totalTraceCount();
@@ -474,13 +485,14 @@ def runMpm88(dev: Device, layout: LayoutKind, nSteps: Int): (Float, Float, Bool,
   });
 
   // Hot simulation loop: ZERO tracing, ZERO hashing, ZERO allocations!
-  let step = cellNew(0);
-  while (cellGet(step) < nSteps) {
-    dispatch(kClear);
-    dispatch(kP2g);
-    dispatch(kGridOp);
-    dispatch(kG2p);
-    cellSet(step, cellGet(step) + 1)
+  for (step = 0) {
+    if (step < nSteps) {
+      dispatch(kClear);
+      dispatch(kP2g);
+      dispatch(kGridOp);
+      dispatch(kG2p);
+      continue(step + 1)
+    } else ()
   };
   sync(dev);
   let tracesUsed = totalTraceCount() - tracesBefore;
@@ -488,16 +500,17 @@ def runMpm88(dev: Device, layout: LayoutKind, nSteps: Int): (Float, Float, Bool,
   let sumY = cellNew(0.0);
   let sumVy = cellNew(0.0);
   let allInBounds = cellNew(true);
-  let k = cellNew(0);
-  while (cellGet(k) < nParticles) {
-    let pid = cellGet(k);
-    let x = sfGet1(particles, pid, 0);
-    let y = sfGet1(particles, pid, 1);
-    let vy = sfGet1(particles, pid, 3);
-    if (x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0) cellSet(allInBounds, false) else ();
-    cellSet(sumY, cellGet(sumY) + y);
-    cellSet(sumVy, cellGet(sumVy) + vy);
-    cellSet(k, pid + 1)
+  for (k = 0) {
+    if (k < nParticles) {
+      let pid = k;
+      let x = sfGet1(particles, pid, 0);
+      let y = sfGet1(particles, pid, 1);
+      let vy = sfGet1(particles, pid, 3);
+      if (x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0) cellSet(allInBounds, false) else ();
+      cellSet(sumY, cellGet(sumY) + y);
+      cellSet(sumVy, cellGet(sumVy) + vy);
+      continue(pid + 1)
+    } else ()
   };
   (cellGet(sumY) / intToFloat(nParticles), cellGet(sumVy) / intToFloat(nParticles), cellGet(allInBounds), tracesUsed)
 }
@@ -513,10 +526,11 @@ def strContains(haystack: String, needle: String): Bool = {
   else if (nLen > hLen) false
   else {
     let found = cellNew(false);
-    let i = cellNew(0);
-    while (cellGet(i) <= hLen - nLen && !cellGet(found)) {
-      if (strSlice(haystack, cellGet(i), cellGet(i) + nLen) == needle) cellSet(found, true) else ();
-      cellSet(i, cellGet(i) + 1)
+    for (i = 0) {
+      if (i <= hLen - nLen && !cellGet(found)) {
+        if (strSlice(haystack, i, i + nLen) == needle) cellSet(found, true) else ();
+        continue(i + 1)
+      } else ()
     };
     cellGet(found)
   }
@@ -578,13 +592,12 @@ def testCudaExternalLazyHostMirror(): Void = {
   let exportedPtr = rawBufExportCuda(ext1);
 
   // Repeat 16x (16 GiB logical total) to ensure zero host allocation on wrap/sync.
-  let i = cellNew(0);
-  let allLazy = cellNew(true);
-  while (cellGet(i) < 16) {
-    let tmp = rawBufFromExternalCuda(0, hugeCount, 4, fakeDevFp);
-    rawBufSyncToDevice(tmp);
-    if (rawBufHasHostMirror(tmp)) cellSet(allLazy, false) else ();
-    cellSet(i, cellGet(i) + 1)
+  let allLazyOk = for (allLazy = true, i = 0) {
+    if (i < 16) {
+      let tmp = rawBufFromExternalCuda(0, hugeCount, 4, fakeDevFp);
+      rawBufSyncToDevice(tmp);
+      continue(allLazy && !rawBufHasHostMirror(tmp), i + 1)
+    } else allLazy
   };
 
   // On-demand host mirror allocation caches the allocated ForeignPtr.
@@ -599,7 +612,7 @@ def testCudaExternalLazyHostMirror(): Void = {
   let ok = !rawBufHasHostMirror(ext1) && !rawBufHasHostMirror(ext2) && !rawBufHasHostMirror(fld.buf)
     && ext1.len == hugeCount && ext1.elemBytes == 4
     && ext1.cudaDevPtr == expectedPtr && exportedPtr == expectedPtr
-    && cellGet(allLazy)
+    && allLazyOk
     && !beforeHost && afterHost && fpRawI64(fp1) == fpRawI64(fp2);
   check("CUDA external RawBuf lazy host mirror (zero eager alloc, cached on demand)", ok);
 
@@ -725,12 +738,12 @@ def testAdGradcheck(dev: Device, tag: String): Void = {
   let gx = field1DF(dev, n);
   let gy = field1DF(dev, n);
 
-  let i = cellNew(0);
-  while (cellGet(i) < n) {
-    let idx = cellGet(i);
-    fieldSet1F(x, idx, -1.2 + intToFloat(idx) * 0.23);
-    fieldSet1F(gy, idx, 1.0); // dLoss/dy_i = 1 (Loss = sum_i y_i)
-    cellSet(i, idx + 1)
+  for (i = 0) {
+    if (i < n) {
+      fieldSet1F(x, i, -1.2 + intToFloat(i) * 0.23);
+      fieldSet1F(gy, i, 1.0); // dLoss/dy_i = 1 (Loss = sum_i y_i)
+      continue(i + 1)
+    } else ()
   };
   fieldZeroF(gx);
 
@@ -760,37 +773,40 @@ def testAdGradcheck(dev: Device, tag: String): Void = {
   // Finite-difference central gradcheck for every input element x[j]
   let eps = 1.0e-3;
   let maxErr = cellNew(0.0);
-  let j = cellNew(0);
-  while (cellGet(j) < n) {
-    let idx = cellGet(j);
-    let orig = fieldGet1F(x, idx);
-    let analytic = fieldGet1F(gx, idx);
+  for (j = 0) {
+    if (j < n) {
+      let idx = j;
+      let orig = fieldGet1F(x, idx);
+      let analytic = fieldGet1F(gx, idx);
 
-    fieldSet1F(x, idx, orig + eps);
-    dispatch(kFwd);
-    sync(dev);
-    let lossPlus = cellNew(0.0);
-    let k1 = cellNew(0);
-    while (cellGet(k1) < n) {
-      cellSet(lossPlus, cellGet(lossPlus) + fieldGet1F(y, cellGet(k1)));
-      cellSet(k1, cellGet(k1) + 1)
-    };
+      fieldSet1F(x, idx, orig + eps);
+      dispatch(kFwd);
+      sync(dev);
+      let lossPlus = cellNew(0.0);
+      for (k1 = 0) {
+        if (k1 < n) {
+          cellSet(lossPlus, cellGet(lossPlus) + fieldGet1F(y, k1));
+          continue(k1 + 1)
+        } else ()
+      };
 
-    fieldSet1F(x, idx, orig - eps);
-    dispatch(kFwd);
-    sync(dev);
-    let lossMinus = cellNew(0.0);
-    let k2 = cellNew(0);
-    while (cellGet(k2) < n) {
-      cellSet(lossMinus, cellGet(lossMinus) + fieldGet1F(y, cellGet(k2)));
-      cellSet(k2, cellGet(k2) + 1)
-    };
+      fieldSet1F(x, idx, orig - eps);
+      dispatch(kFwd);
+      sync(dev);
+      let lossMinus = cellNew(0.0);
+      for (k2 = 0) {
+        if (k2 < n) {
+          cellSet(lossMinus, cellGet(lossMinus) + fieldGet1F(y, k2));
+          continue(k2 + 1)
+        } else ()
+      };
 
-    fieldSet1F(x, idx, orig);
-    let numeric = (cellGet(lossPlus) - cellGet(lossMinus)) / (2.0 * eps);
-    let err = abs(analytic - numeric);
-    if (err > cellGet(maxErr)) cellSet(maxErr, err) else ();
-    cellSet(j, idx + 1)
+      fieldSet1F(x, idx, orig);
+      let numeric = (cellGet(lossPlus) - cellGet(lossMinus)) / (2.0 * eps);
+      let err = abs(analytic - numeric);
+      if (err > cellGet(maxErr)) cellSet(maxErr, err) else ();
+      continue(idx + 1)
+    } else ()
   };
   check(tag + " M3b IR reverse-mode AD gradcheck (maxErr=" + floatToStr(cellGet(maxErr)) + ")",
     cellGet(maxErr) < 2.0e-3)
@@ -834,18 +850,19 @@ def testDiffPhysicsInverse(dev: Device, tag: String): Void = {
     let vy = varNewF(read1F(h0, i32(3)));
 
     // Unroll 5 nonlinear quadratic-drag steps
-    let step = cellNew(0);
-    while (cellGet(step) < 5) {
-      let curVx = varGetF(vx);
-      let curVy = varGetF(vy);
-      let speed = kSqrt(curVx * curVx + curVy * curVy + 1.0e-4);
-      let nvx = curVx - drag * speed * curVx * dt;
-      let nvy = curVy - (drag * speed * curVy + grav) * dt;
-      varSetF(vx, nvx);
-      varSetF(vy, nvy);
-      varSetF(px, varGetF(px) + nvx * dt);
-      varSetF(py, varGetF(py) + nvy * dt);
-      cellSet(step, cellGet(step) + 1)
+    for (step = 0) {
+      if (step < 5) {
+        let curVx = varGetF(vx);
+        let curVy = varGetF(vy);
+        let speed = kSqrt(curVx * curVx + curVy * curVy + 1.0e-4);
+        let nvx = curVx - drag * speed * curVx * dt;
+        let nvy = curVy - (drag * speed * curVy + grav) * dt;
+        varSetF(vx, nvx);
+        varSetF(vy, nvy);
+        varSetF(px, varGetF(px) + nvx * dt);
+        varSetF(py, varGetF(py) + nvy * dt);
+        continue(step + 1)
+      } else ()
     };
 
     write1F(h1, i32(0), varGetF(px));
@@ -857,32 +874,33 @@ def testDiffPhysicsInverse(dev: Device, tag: String): Void = {
   let lr = 2.0;
   let initLoss = cellNew(0.0);
   let finalLoss = cellNew(0.0);
-  let it = cellNew(0);
-  while (cellGet(it) < 80) {
-    dispatch(kSimFwd);
-    sync(dev);
-    let fx = fieldGet1F(st1, 0);
-    let fy = fieldGet1F(st1, 1);
-    let dx = fx - targetX;
-    let dy = fy - targetY;
-    let loss = 0.5 * (dx * dx + dy * dy);
-    if (cellGet(it) == 0) cellSet(initLoss, loss) else ();
-    cellSet(finalLoss, loss);
+  for (it = 0) {
+    if (it < 80) {
+      dispatch(kSimFwd);
+      sync(dev);
+      let fx = fieldGet1F(st1, 0);
+      let fy = fieldGet1F(st1, 1);
+      let dx = fx - targetX;
+      let dy = fy - targetY;
+      let loss = 0.5 * (dx * dx + dy * dy);
+      if (it == 0) cellSet(initLoss, loss) else ();
+      cellSet(finalLoss, loss);
 
-    // Seed dLoss/d(st1) = [fx - targetX, fy - targetY, 0, 0]
-    fieldZeroF(gSt0);
-    fieldSet1F(gSt1, 0, dx);
-    fieldSet1F(gSt1, 1, dy);
-    fieldSet1F(gSt1, 2, 0.0);
-    fieldSet1F(gSt1, 3, 0.0);
+      // Seed dLoss/d(st1) = [fx - targetX, fy - targetY, 0, 0]
+      fieldZeroF(gSt0);
+      fieldSet1F(gSt1, 0, dx);
+      fieldSet1F(gSt1, 1, dy);
+      fieldSet1F(gSt1, 2, 0.0);
+      fieldSet1F(gSt1, 3, 0.0);
 
-    dispatch(kSimBwd);
-    sync(dev);
+      dispatch(kSimBwd);
+      sync(dev);
 
-    // Gradient descent on initial velocity (vx0, vy0)
-    fieldSet1F(st0, 2, fieldGet1F(st0, 2) - lr * fieldGet1F(gSt0, 2));
-    fieldSet1F(st0, 3, fieldGet1F(st0, 3) - lr * fieldGet1F(gSt0, 3));
-    cellSet(it, cellGet(it) + 1)
+      // Gradient descent on initial velocity (vx0, vy0)
+      fieldSet1F(st0, 2, fieldGet1F(st0, 2) - lr * fieldGet1F(gSt0, 2));
+      fieldSet1F(st0, 3, fieldGet1F(st0, 3) - lr * fieldGet1F(gSt0, 3));
+      continue(it + 1)
+    } else ()
   };
 
   check(tag + " M3b diff-physics inverse ballistics (" + floatToStr(cellGet(initLoss)) + " -> " + floatToStr(cellGet(finalLoss)) + ")",
@@ -924,11 +942,12 @@ def testDlPrimitives(dev: Device, tag: String): Void = {
   let total = bx * by * cols;
   let x = field1DF(dev, total);
   let y = field1DF(dev, total);
-  let i = cellNew(0);
-  while (cellGet(i) < total) {
-    let idx = cellGet(i);
-    fieldSet1F(x, idx, intToFloat((idx % 13) - 6) * 0.35);
-    cellSet(i, idx + 1)
+  for (i = 0) {
+    if (i < total) {
+      let idx = i;
+      fieldSet1F(x, idx, intToFloat((idx % 13) - 6) * 0.35);
+      continue(idx + 1)
+    } else ()
   };
 
   launchTiled2D(dev, "warp_softmax_2d", bx, by, cols, () -> {
@@ -945,18 +964,20 @@ def testDlPrimitives(dev: Device, tag: String): Void = {
   sync(dev);
 
   let smOk = cellNew(true);
-  let r = cellNew(0);
-  while (cellGet(r) < bx * by) {
-    let rowSum = cellNew(0.0);
-    let c = cellNew(0);
-    while (cellGet(c) < cols) {
-      let v = fieldGet1F(y, cellGet(r) * cols + cellGet(c));
-      if (v <= 0.0 || v >= 1.0) cellSet(smOk, false) else ();
-      cellSet(rowSum, cellGet(rowSum) + v);
-      cellSet(c, cellGet(c) + 1)
-    };
-    if (!approxEq(cellGet(rowSum), 1.0, 1.0e-4)) cellSet(smOk, false) else ();
-    cellSet(r, cellGet(r) + 1)
+  for (r = 0) {
+    if (r < bx * by) {
+      let rowSum = cellNew(0.0);
+      for (c = 0) {
+        if (c < cols) {
+          let v = fieldGet1F(y, r * cols + c);
+          if (v <= 0.0 || v >= 1.0) cellSet(smOk, false) else ();
+          cellSet(rowSum, cellGet(rowSum) + v);
+          continue(c + 1)
+        } else ()
+      };
+      if (!approxEq(cellGet(rowSum), 1.0, 1.0e-4)) cellSet(smOk, false) else ();
+      continue(r + 1)
+    } else ()
   };
   check(tag + " DL: 2D-Grid + warpReduceMax/Sum Fused Softmax (4x3x32)", cellGet(smOk));
 
@@ -965,12 +986,13 @@ def testDlPrimitives(dev: Device, tag: String): Void = {
   let a16 = field1DF16(dev, dim);
   let bBf = field1DBF16(dev, dim);
   let outBf = field1DBF16(dev, dim);
-  let k = cellNew(0);
-  while (cellGet(k) < dim) {
-    let idx = cellGet(k);
-    fieldSet1F16(a16, idx, 1.0 + intToFloat(idx % 5) * 0.25);
-    fieldSet1BF16(bBf, idx, 0.5);
-    cellSet(k, idx + 1)
+  for (k = 0) {
+    if (k < dim) {
+      let idx = k;
+      fieldSet1F16(a16, idx, 1.0 + intToFloat(idx % 5) * 0.25);
+      fieldSet1BF16(bBf, idx, 0.5);
+      continue(idx + 1)
+    } else ()
   };
 
   launchTiled(dev, "fused_bf16_rmsnorm", 1, dim, () -> {
@@ -987,11 +1009,12 @@ def testDlPrimitives(dev: Device, tag: String): Void = {
 
   // RMS of output should be ~1.0 (within BF16 quantization tolerance ~1e-2)
   let outSq = cellNew(0.0);
-  let m = cellNew(0);
-  while (cellGet(m) < dim) {
-    let v = fieldGet1BF16(outBf, cellGet(m));
-    cellSet(outSq, cellGet(outSq) + v * v);
-    cellSet(m, cellGet(m) + 1)
+  for (m = 0) {
+    if (m < dim) {
+      let v = fieldGet1BF16(outBf, m);
+      cellSet(outSq, cellGet(outSq) + v * v);
+      continue(m + 1)
+    } else ()
   };
   let meanSq = cellGet(outSq) / intToFloat(dim);
   check(tag + " DL: FP16/BF16 Fused Residual+RMSNorm (meanSq=" + floatToStr(meanSq) + ")",
@@ -1183,11 +1206,12 @@ def testErgonomicEdsl(dev: Device, tag: String): Void = {
   let a = field1DF(dev, n);
   let idxBuf = field1DI(dev, n);
   let out = field1DF(dev, n);
-  let i = cellNew(0);
-  while (cellGet(i) < n) {
-    let k = cellGet(i);
-    fieldSet1F(a, k, intToFloat(k) * 0.5);
-    cellSet(i, k + 1)
+  for (i = 0) {
+    if (i < n) {
+      let k = i;
+      fieldSet1F(a, k, intToFloat(k) * 0.5);
+      continue(k + 1)
+    } else ()
   };
 
   launchElements(dev, "ergonomic_edsl", n, () -> {
@@ -1213,16 +1237,17 @@ def testErgonomicEdsl(dev: Device, tag: String): Void = {
   sync(dev);
 
   let ok = cellNew(true);
-  let j = cellNew(0);
-  while (cellGet(j) < n) {
-    let k = cellGet(j);
-    let lane = k % 8;
-    let mask = k & 3;
-    let base = 4.0 * (intToFloat(k) * 0.5 + intToFloat(mask));
-    let expected = if (lane >= 4) base * 0.5 else base;
-    if (!approxEq(fieldGet1F(out, k), expected, 1.0e-4)) cellSet(ok, false) else ();
-    if (fieldGet1I(idxBuf, k) != (lane | mask)) cellSet(ok, false) else ();
-    cellSet(j, k + 1)
+  for (j = 0) {
+    if (j < n) {
+      let k = j;
+      let lane = k % 8;
+      let mask = k & 3;
+      let base = 4.0 * (intToFloat(k) * 0.5 + intToFloat(mask));
+      let expected = if (lane >= 4) base * 0.5 else base;
+      if (!approxEq(fieldGet1F(out, k), expected, 1.0e-4)) cellSet(ok, false) else ();
+      if (fieldGet1I(idxBuf, k) != (lane | mask)) cellSet(ok, false) else ();
+      continue(k + 1)
+    } else ()
   };
   check(tag + " Ergonomic eDSL (<~, >=~, %, &, |, kVar, val, :=, :+, @, kWrite)", cellGet(ok))
 }
@@ -1235,27 +1260,31 @@ def testTileMmaAndSoftmax(dev: Device, tag: String): Void = {
   let a = field1DF(dev, mLen * kLen);
   let b = field1DF(dev, kLen * nLen);
   let c = field1DF(dev, mLen * nLen);
-  let r = cellNew(0);
-  while (cellGet(r) < mLen) {
-    let rr = cellGet(r);
-    let k = cellNew(0);
-    while (cellGet(k) < kLen) {
-      let kk = cellGet(k);
-      fieldSet1F(a, rr * kLen + kk, intToFloat(((rr * 3 + kk) % 7) - 3) * 0.25);
-      cellSet(k, kk + 1)
-    };
-    cellSet(r, rr + 1)
+  for (r = 0) {
+    if (r < mLen) {
+      let rr = r;
+      for (k = 0) {
+        if (k < kLen) {
+          let kk = k;
+          fieldSet1F(a, rr * kLen + kk, intToFloat(((rr * 3 + kk) % 7) - 3) * 0.25);
+          continue(kk + 1)
+        } else ()
+      };
+      continue(rr + 1)
+    } else ()
   };
-  let k2 = cellNew(0);
-  while (cellGet(k2) < kLen) {
-    let kk = cellGet(k2);
-    let col = cellNew(0);
-    while (cellGet(col) < nLen) {
-      let cc = cellGet(col);
-      fieldSet1F(b, kk * nLen + cc, intToFloat(((kk + cc * 5) % 9) - 4) * 0.2);
-      cellSet(col, cc + 1)
-    };
-    cellSet(k2, kk + 1)
+  for (k2 = 0) {
+    if (k2 < kLen) {
+      let kk = k2;
+      for (col = 0) {
+        if (col < nLen) {
+          let cc = col;
+          fieldSet1F(b, kk * nLen + cc, intToFloat(((kk + cc * 5) % 9) - 4) * 0.2);
+          continue(cc + 1)
+        } else ()
+      };
+      continue(kk + 1)
+    } else ()
   };
 
   let gx = (mLen + 15) / 16;
@@ -1280,34 +1309,38 @@ def testTileMmaAndSoftmax(dev: Device, tag: String): Void = {
   sync(dev);
 
   let gemmOk = cellNew(true);
-  let ri = cellNew(0);
-  while (cellGet(ri) < mLen) {
-    let rr = cellGet(ri);
-    let ci = cellNew(0);
-    while (cellGet(ci) < nLen) {
-      let cc = cellGet(ci);
-      let expected = cellNew(0.0);
-      let ki = cellNew(0);
-      while (cellGet(ki) < kLen) {
-        let kk = cellGet(ki);
-        cellSet(expected, cellGet(expected) + fieldGet1F(a, rr * kLen + kk) * fieldGet1F(b, kk * nLen + cc));
-        cellSet(ki, kk + 1)
+  for (ri = 0) {
+    if (ri < mLen) {
+      let rr = ri;
+      for (ci = 0) {
+        if (ci < nLen) {
+          let cc = ci;
+          let expected = cellNew(0.0);
+          for (ki = 0) {
+            if (ki < kLen) {
+              let kk = ki;
+              cellSet(expected, cellGet(expected) + fieldGet1F(a, rr * kLen + kk) * fieldGet1F(b, kk * nLen + cc));
+              continue(kk + 1)
+            } else ()
+          };
+          if (!approxEq(fieldGet1F(c, rr * nLen + cc), cellGet(expected), 1.0e-3)) cellSet(gemmOk, false) else ();
+          continue(cc + 1)
+        } else ()
       };
-      if (!approxEq(fieldGet1F(c, rr * nLen + cc), cellGet(expected), 1.0e-3)) cellSet(gemmOk, false) else ();
-      cellSet(ci, cc + 1)
-    };
-    cellSet(ri, rr + 1)
+      continue(rr + 1)
+    } else ()
   };
   check(tag + " Tile GEMM dynamic non-aligned (19x21x25) via Tile T16 T16 TF32", cellGet(gemmOk));
 
   // 2. Tile Fused Row-Softmax (rowMax + subRow + tileExp + rowSum + divRow)
   let smIn = field1DF(dev, 16 * 16);
   let smOut = field1DF(dev, 16 * 16);
-  let si = cellNew(0);
-  while (cellGet(si) < 256) {
-    let idx = cellGet(si);
-    fieldSet1F(smIn, idx, intToFloat((idx % 11) - 5) * 0.3);
-    cellSet(si, idx + 1)
+  for (si = 0) {
+    if (si < 256) {
+      let idx = si;
+      fieldSet1F(smIn, idx, intToFloat((idx % 11) - 5) * 0.3);
+      continue(idx + 1)
+    } else ()
   };
   launchTiled(dev, "tile_softmax_16x16", 1, 32, () -> {
     let hi = useFieldF(smIn);
@@ -1322,18 +1355,20 @@ def testTileMmaAndSoftmax(dev: Device, tag: String): Void = {
   sync(dev);
 
   let smOk = cellNew(true);
-  let sr = cellNew(0);
-  while (cellGet(sr) < 16) {
-    let rowSumV = cellNew(0.0);
-    let sc2 = cellNew(0);
-    while (cellGet(sc2) < 16) {
-      let v = fieldGet1F(smOut, cellGet(sr) * 16 + cellGet(sc2));
-      if (v <= 0.0 || v >= 1.0) cellSet(smOk, false) else ();
-      cellSet(rowSumV, cellGet(rowSumV) + v);
-      cellSet(sc2, cellGet(sc2) + 1)
-    };
-    if (!approxEq(cellGet(rowSumV), 1.0, 1.0e-4)) cellSet(smOk, false) else ();
-    cellSet(sr, cellGet(sr) + 1)
+  for (sr = 0) {
+    if (sr < 16) {
+      let rowSumV = cellNew(0.0);
+      for (sc2 = 0) {
+        if (sc2 < 16) {
+          let v = fieldGet1F(smOut, sr * 16 + sc2);
+          if (v <= 0.0 || v >= 1.0) cellSet(smOk, false) else ();
+          cellSet(rowSumV, cellGet(rowSumV) + v);
+          continue(sc2 + 1)
+        } else ()
+      };
+      if (!approxEq(cellGet(rowSumV), 1.0, 1.0e-4)) cellSet(smOk, false) else ();
+      continue(sr + 1)
+    } else ()
   };
   check(tag + " Tile Fused Row-Softmax (16x16)", cellGet(smOk));
 
@@ -1364,16 +1399,17 @@ def testLinalg3D(dev: Device, tag: String): Void = {
   let n = 8;
   let verts: StructField ClothVert = structField1D(dev, SoA, n, 6);
   let outDot = field1DF(dev, n);
-  let i = cell 0;
-  while (@i < n) {
-    let k = @i;
-    sfSet1(verts, k, 0, 1.0);
-    sfSet1(verts, k, 1, 0.0);
-    sfSet1(verts, k, 2, 0.0);
-    sfSet1(verts, k, 3, 0.0);
-    sfSet1(verts, k, 4, 2.0);
-    sfSet1(verts, k, 5, 0.0);
-    i <- k + 1
+  for (i = 0) {
+    if (i < n) {
+      let k = i;
+      sfSet1(verts, k, 0, 1.0);
+      sfSet1(verts, k, 1, 0.0);
+      sfSet1(verts, k, 2, 0.0);
+      sfSet1(verts, k, 3, 0.0);
+      sfSet1(verts, k, 4, 2.0);
+      sfSet1(verts, k, 5, 0.0);
+      continue(k + 1)
+    } else ()
   };
   launchElements(dev, "linalg3d_cloth", n, () -> {
     let hv = useStruct(verts);
@@ -1513,12 +1549,13 @@ def testAtomicOps(dev: Device, tag: String): Void = {
     fieldGet1I(state, 2) == 964689920);
   let appendOk = cell (fieldGet1I(state, 3) == n);
   let bitsOk = cell true;
-  let i = cell 0;
-  while (@i < n) {
-    let slot = fieldGet1I(slots, @i);
-    if (slot < 0 || slot >= n || fieldGet1I(ids, slot) != @i) appendOk <- false else ();
-    if (fieldGet1I(keys, @i) != 4161536 + @i) bitsOk <- false else ();
-    i <- @i + 1
+  for (i = 0) {
+    if (i < n) {
+      let slot = fieldGet1I(slots, i);
+      if (slot < 0 || slot >= n || fieldGet1I(ids, slot) != i) appendOk <- false else ();
+      if (fieldGet1I(keys, i) != 4161536 + i) bitsOk <- false else ();
+      continue(i + 1)
+    } else ()
   };
   check(tag + " append 4096 unique slots and inverse mapping", @appendOk);
   check(tag + " bit operations and f32 bitcast", @bitsOk);
@@ -1553,10 +1590,11 @@ def testBlockScan(dev: Device, tag: String, n: Int, width: Int): Void = {
   let input = field1DI(dev, n + 1);
   let output = field1DI(dev, n + 1);
   fieldSet1I(output, n, -999);
-  let i = cell 0;
-  while (@i < n) {
-    fieldSet1I(input, @i, @i % 7 - 2);
-    i <- @i + 1
+  for (i = 0) {
+    if (i < n) {
+      fieldSet1I(input, i, i % 7 - 2);
+      continue(i + 1)
+    } else ()
   };
   launchTiled(dev, "scan", calcNumBlocks(n, width), width, () -> {
     let src = useFieldI(input);
@@ -1569,16 +1607,14 @@ def testBlockScan(dev: Device, tag: String, n: Int, width: Int): Void = {
     ifThen(active, () -> write1I(dst, groupId() * width + localId(), sum))
   });
   sync(dev);
-  let ok = cell (fieldGet1I(output, n) == -999);
-  let acc = cell 0;
-  i <- 0;
-  while (@i < n) {
-    if (@i % width == 0) acc <- 0 else ();
-    if (fieldGet1I(output, @i) != @acc) ok <- false else ();
-    acc <- @acc + @i % 7 - 2;
-    i <- @i + 1
+  let allOk = for (ok = fieldGet1I(output, n) == -999, acc = 0, i = 0) {
+    if (i < n) {
+      let curAcc = if (i % width == 0) 0 else acc;
+      let nextOk = ok && fieldGet1I(output, i) == curAcc;
+      continue(nextOk, curAcc + i % 7 - 2, i + 1)
+    } else ok
   };
-  check(tag + " block exclusive scan width=" + intToStr(width) + " n=" + intToStr(n), @ok)
+  check(tag + " block exclusive scan width=" + intToStr(width) + " n=" + intToStr(n), allOk)
 }
 
 def testCollectives(dev: Device, tag: String): Void = {

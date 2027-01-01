@@ -101,10 +101,11 @@ pub def canvasSavePpm(c: Canvas, path: String): Bool = {
       let hdr = "P6\n" + intToStr(c.width) + " " + intToStr(c.height) + "\n255\n";
       let hdrLen = strLen(hdr);
       sys.ffi.withStack(64, (hSp) -> {
-        let hi = cellNew(0);
-        while (cellGet(hi) < hdrLen) {
-          sys.ffi.setByte(hSp, cellGet(hi), safeStrByteAt(hdr, cellGet(hi)));
-          cellSet(hi, cellGet(hi) + 1)
+        for (hi = 0) {
+          if (hi < hdrLen) {
+            sys.ffi.setByte(hSp, hi, safeStrByteAt(hdr, hi));
+            continue(hi + 1)
+          } else ()
         };
         let _ = c_fwrite(hSp, intToI64(1), intToI64(hdrLen), fp);
         ()
@@ -113,15 +114,16 @@ pub def canvasSavePpm(c: Canvas, path: String): Bool = {
       let rgbBuf = foreignPtrAlloc(intToI64(nPx * 3));
       withForeignPtr(rawBufHostPtr(c.pixels.buf), (srcSp) ->
         withForeignPtr(rgbBuf, (dstSp) -> {
-          let i = cellNew(0);
-          while (cellGet(i) < nPx) {
-            let idx = cellGet(i);
-            let px = sys.ffi.readI32Le(srcSp, idx * 4);
-            let o = idx * 3;
-            sys.ffi.setByte(dstSp, o, px & 255);
-            sys.ffi.setByte(dstSp, o + 1, (px >> 8) & 255);
-            sys.ffi.setByte(dstSp, o + 2, (px >> 16) & 255);
-            cellSet(i, idx + 1)
+          for (i = 0) {
+            if (i < nPx) {
+              let idx = i;
+              let px = sys.ffi.readI32Le(srcSp, idx * 4);
+              let o = idx * 3;
+              sys.ffi.setByte(dstSp, o, px & 255);
+              sys.ffi.setByte(dstSp, o + 1, (px >> 8) & 255);
+              sys.ffi.setByte(dstSp, o + 2, (px >> 16) & 255);
+              continue(idx + 1)
+            } else ()
           };
           let _ = c_fwrite(dstSp, intToI64(1), intToI64(nPx * 3), fp);
           ()
@@ -252,16 +254,20 @@ pub def guiPresent(win: GuiWindow, canvas: Canvas): Void = {
 pub def guiPoll(win: GuiWindow): Bool = {
   let pool = g_pool_push();
   let defaultMode = gNsStr("kCFRunLoopDefaultMode");
-  let keepLoop = cellNew(true);
-  while (cellGet(keepLoop)) {
-    match g_msg4_next_event(
-      win.app,
-      g_sel("nextEventMatchingMask:untilDate:inMode:dequeue:"),
-      intToI64(-1), None, defaultMode, 1
-    ) {
-      None -> cellSet(keepLoop, false),
-      Some(ev) -> g_msg1_v_p(win.app, g_sel("sendEvent:"), ev),
-    }
+  for (keepLoop = true) {
+    if (keepLoop) {
+      match g_msg4_next_event(
+        win.app,
+        g_sel("nextEventMatchingMask:untilDate:inMode:dequeue:"),
+        intToI64(-1), None, defaultMode, 1
+      ) {
+        None -> (),
+        Some(ev) -> {
+          g_msg1_v_p(win.app, g_sel("sendEvent:"), ev);
+          continue(true)
+        },
+      }
+    } else ()
   };
   let visible = g_msg0_i(win.window, g_sel("isVisible"));
   g_pool_pop(pool);

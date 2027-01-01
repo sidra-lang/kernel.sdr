@@ -469,14 +469,15 @@ pub def cudaDispatchDev(
         let devPtr = ensureScalarDevBuf(ctx, scBytes);
         let scHost = ensureHostScratch(ctx.scHostFp, ctx.scHostCap, scBytes);
         withForeignPtr(scHost, (scSp) -> {
-          let si = cellNew(0);
-          while (cellGet(si) < nSc) {
-            let idx = cellGet(si);
-            match vecGet(scalarBits, idx) {
-              Some(bits) -> sys.ffi.writeI32Le(scSp, idx * 4, bits),
-              None -> (),
-            };
-            cellSet(si, idx + 1)
+          for (si = 0) {
+            if (si < nSc) {
+              let idx = si;
+              match vecGet(scalarBits, idx) {
+                Some(bits) -> sys.ffi.writeI32Le(scSp, idx * 4, bits),
+                None -> (),
+              };
+              continue(idx + 1)
+            } else ()
           };
           let _ = cu_memcpy_h2d(ctx.libs.cuH2D, devPtr, scSp, scBytes);
           ()
@@ -494,29 +495,30 @@ pub def cudaDispatchDev(
 
       withForeignPtr(valsFp, (vSp) ->
         withForeignPtr(ptrsFp, (pSp) -> {
-          let bi = cellNew(0);
-          while (cellGet(bi) < nBufs) {
-            let idx = cellGet(bi);
-            let off = intToI64(idx * 8);
-            let dp = match vecGet(devBufs, idx) {
-              Some(d) -> d,
-              None -> intToI64(0),
-            };
-            sys.ffi.writeI64Le(vSp, off, dp);
-            sys.ffi.writeI64Le(pSp, off, valsBase + off);
-            cellSet(bi, idx + 1)
+          for (bi = 0) {
+            if (bi < nBufs) {
+              let idx = bi;
+              let off = intToI64(idx * 8);
+              let dp = match vecGet(devBufs, idx) {
+                Some(d) -> d,
+                None -> intToI64(0),
+              };
+              sys.ffi.writeI64Le(vSp, off, dp);
+              sys.ffi.writeI64Le(pSp, off, valsBase + off);
+              continue(idx + 1)
+            } else ()
           };
           let scOff = intToI64(nBufs * 8);
           if (inlineSc) {
-            let si = cellNew(0);
             let scOffI = i64ToInt(scOff);
-            while (cellGet(si) < nSc) {
-              let idx = cellGet(si);
-              match vecGet(scalarBits, idx) {
-                Some(bits) -> sys.ffi.writeI32Le(vSp, scOffI + idx * 4, bits),
-                None -> (),
-              };
-              cellSet(si, idx + 1)
+            for (si = 0) {
+              if (si < nSc) {
+                match vecGet(scalarBits, si) {
+                  Some(bits) -> sys.ffi.writeI32Le(vSp, scOffI + si * 4, bits),
+                  None -> (),
+                };
+                continue(si + 1)
+              } else ()
             }
           } else {
             sys.ffi.writeI64Le(vSp, scOff, scDev)
